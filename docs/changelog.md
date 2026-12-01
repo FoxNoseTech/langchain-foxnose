@@ -1,5 +1,38 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Trust metadata on Documents.** When a record carries trust metadata (its
+  collection's guardrails mode is `provenance` or `screened` and the Flux API's
+  `trust_delivery` is `metadata`, or it is a files record), `FoxNoseRetriever`,
+  `FoxNoseLoader` and `map_results_to_documents` add `trust` (the object as
+  delivered), `untrusted_fields` (tainted top-level fields) and `untrusted` (whether
+  `page_content` is built from a tainted field). Trust metadata that is malformed,
+  or of an unknown version or source, makes the whole record untrusted. A files
+  record is always untrusted. Set independently of `include_sys_metadata`;
+  `include_trust_metadata=False` turns it off.
+- `require_trust_metadata=True` on the retriever and loader treats a record without
+  trust metadata as untrusted.
+- **Untrusted marking in the agent tool.** `create_foxnose_tool` wraps each untrusted
+  Document in `<untrusted_content key="..." fields="...">`, escapes that tag inside
+  the text, and adds one sentence to the description telling the model to treat the
+  text as data. `mark_untrusted=False` turns this signal off.
+  `format_document_for_agent` renders one Document the same way.
+- **`FoxNoseFilesLoader`** for files collections: one Document per page (or per file
+  with `mode="file"`) with the page text, verdict, reasons, and the page's redacted
+  and unreliable regions. `page_images="link"` adds a short-lived link to the
+  redacted page image and `page_images="data"` the PNG itself, through a Management
+  client.
+- `page_content_field="content"` on a files record joins its page texts.
+
+### Changed
+
+- `create_foxnose_tool` appends one sentence about `<untrusted_content>` to the tool
+  description unless `mark_untrusted=False`.
+- `httpx` is a direct dependency.
+
 ## 0.4.0 (2026-09-09)
 
 ### Changed

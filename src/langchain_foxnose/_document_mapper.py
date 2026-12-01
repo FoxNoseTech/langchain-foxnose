@@ -7,6 +7,8 @@ from typing import Any
 
 from langchain_core.documents import Document
 
+from langchain_foxnose._trust import is_files_record, trust_metadata
+
 
 def map_results_to_documents(
     results: list[dict[str, Any]],
@@ -18,6 +20,8 @@ def map_results_to_documents(
     metadata_fields: list[str] | None = None,
     exclude_metadata_fields: list[str] | None = None,
     include_sys_metadata: bool = True,
+    include_trust_metadata: bool = True,
+    require_trust_metadata: bool = False,
 ) -> list[Document]:
     """Convert FoxNose search results into LangChain Documents.
 
@@ -36,6 +40,12 @@ def map_results_to_documents(
         metadata_fields: Whitelist of ``data`` fields to include in metadata.
         exclude_metadata_fields: Blacklist of ``data`` fields to exclude from metadata.
         include_sys_metadata: Whether to include ``_sys`` fields in metadata.
+        include_trust_metadata: Whether to add ``trust``, ``untrusted`` and
+            ``untrusted_fields`` to the metadata of a record that carries trust
+            metadata. Independent of ``include_sys_metadata``.
+        require_trust_metadata: Treat a record without trust metadata as untrusted.
+            Use it when the collection's guardrails or the Flux API's
+            ``trust_delivery`` may be off.
 
     Returns:
         A list of :class:`langchain_core.documents.Document` objects.
@@ -59,6 +69,20 @@ def map_results_to_documents(
             exclude_metadata_fields=exclude_metadata_fields,
             include_sys_metadata=include_sys_metadata,
         )
+        if include_trust_metadata:
+            trust = trust_metadata(
+                result,
+                content_fields=None
+                if page_content_mapper is not None
+                else _get_content_fields(
+                    page_content_field=page_content_field,
+                    page_content_fields=page_content_fields,
+                    page_content_mapper=None,
+                ),
+                require=require_trust_metadata,
+            )
+            if trust is not None:
+                metadata.update(trust)
         documents.append(Document(page_content=page_content, metadata=metadata))
 
     return documents
@@ -77,17 +101,19 @@ def _extract_page_content(
         return page_content_mapper(result)
 
     data = result.get("data") or {}
+    # Only a files record's ``content`` is a list of pages to join.
+    pages_field = "content" if is_files_record(result) else None
 
     if page_content_field is not None:
         value = data.get(page_content_field, "")
-        return value if isinstance(value, str) else str(value) if value is not None else ""
+        return _as_text(value, page_content_separator, page_content_field == pages_field)
 
     if page_content_fields is not None:
         parts: list[str] = []
         for field in page_content_fields:
             value = data.get(field)
             if value is not None:
-                parts.append(value if isinstance(value, str) else str(value))
+                parts.append(_as_text(value, page_content_separator, field == pages_field))
         return page_content_separator.join(parts)
 
     return ""
@@ -154,3 +180,34 @@ def _get_content_fields(
     if page_content_fields is not None:
         return page_content_fields
     return ()
+
+
+def file_pages(value: Any) -> list[tuple[int, str]] | None:
+    """The pages of a files record's ``content``: ``(page, text)`` sorted by page.
+
+    Entries without an integer ``page`` and a string ``text`` are left out; repeated
+    page numbers keep their order. ``None`` when ``value`` is not a list of pages or
+    holds no valid page.
+    """
+    if not isinstance(value, list) or not value:
+        return None
+    if not all(isinstance(item, dict) and "text" in item for item in value):
+        return None
+    pages = [
+        (item["page"], item["text"])
+        for item in value
+        if type(item.get("page")) is int and isinstance(item.get("text"), str)
+    ]
+    return sorted(pages, key=lambda pair: pair[0]) if pages else None
+
+
+def _as_text(value: Any, separator: str, pages_field: bool = False) -> str:
+    """A field value as text. A files record's ``content`` joins its page texts."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    pages = file_pages(value) if pages_field else None
+    if pages is not None:
+        return separator.join(text for _, text in pages)
+    return str(value)

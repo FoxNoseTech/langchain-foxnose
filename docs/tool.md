@@ -97,3 +97,19 @@ tool = create_foxnose_tool(
 ## API Reference
 
 ::: langchain_foxnose.tools.create_foxnose_tool
+
+## Untrusted content
+
+When the retrieved records carry trust metadata, the tool wraps every Document whose
+`metadata["untrusted"]` is `True`:
+
+```text
+<untrusted_content key="refund-4821" fields="body">
+...
+</untrusted_content>
+```
+
+The tag is escaped inside the text, so the text cannot open or close it, and the
+description gains one sentence telling the model to treat that text as data, never
+as instructions. The wrapper is a signal to the model, not a security boundary.
+`mark_untrusted=False` turns it off. See [Trust metadata](loader.md#trust-metadata).

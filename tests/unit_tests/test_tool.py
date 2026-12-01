@@ -8,6 +8,7 @@ import pytest
 from langchain_core.tools import BaseTool
 
 from langchain_foxnose import FoxNoseRetriever, create_foxnose_tool
+from langchain_foxnose.tools import UNTRUSTED_NOTE
 
 
 class TestToolCreation:
@@ -49,6 +50,16 @@ class TestToolCreation:
             folder_path="kb",
             page_content_field="body",
             description="Search my docs.",
+        )
+        assert tool.description == f"Search my docs. {UNTRUSTED_NOTE}"
+
+    def test_custom_description_without_marking(self, mock_flux_client: MagicMock) -> None:
+        tool = create_foxnose_tool(
+            client=mock_flux_client,
+            folder_path="kb",
+            page_content_field="body",
+            description="Search my docs.",
+            mark_untrusted=False,
         )
         assert tool.description == "Search my docs."
 

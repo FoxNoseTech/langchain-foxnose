@@ -131,3 +131,32 @@ dedicated argument, and never set both — that raises. Must be >= 1.
 ## API Reference
 
 ::: langchain_foxnose.loaders.FoxNoseLoader
+
+## Trust metadata
+
+A record carries trust metadata when its collection's guardrails mode is
+`provenance` or `screened` and the Flux API's `trust_delivery` is `metadata`, and
+every record of a files collection carries it. Its Documents get `trust`,
+`untrusted_fields` and `untrusted`; see the [README](https://github.com/FoxNoseTech/langchain-foxnose#trust-and-untrusted-content).
+`include_trust_metadata=False` leaves them out, and `require_trust_metadata=True`
+treats a record without trust metadata as untrusted.
+
+## Files collections
+
+`FoxNoseFilesLoader` makes one Document per page of each file (or per file with
+`mode="file"`), with the page text, `verdict`, `reasons`, and the page's `redacted`
+and `unreliable` regions. Every Document is untrusted.
+
+```python
+from langchain_foxnose import FoxNoseFilesLoader
+
+loader = FoxNoseFilesLoader(client=flux, collection_path="attachments")
+docs = loader.load()
+```
+
+Page images come from the Management API: pass `page_images="link"` (a short-lived
+link in `page_image_url`) or `page_images="data"` (the PNG, base64, in `page_image`),
+with `management_client` (or `async_management_client`) and `collection_key`. A
+storage-only record has no page text and yields no Document.
+
+::: langchain_foxnose.FoxNoseFilesLoader
