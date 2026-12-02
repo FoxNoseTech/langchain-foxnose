@@ -97,6 +97,22 @@ def test_one_document_per_page_in_page_order():
     assert "page_image_url" not in first
 
 
+def test_a_file_block_under_the_collections_own_key_is_read():
+    record = copy.deepcopy(RECORD)
+    record["data"]["scan"] = record["data"].pop("file")
+    record["data"]["trust"] = {
+        **FILE_TRUST,
+        "tainted_paths": ["scan.original_filename", "content"],
+    }
+    # a customer component that also has uuid and processing is not the upload's block
+    record["data"]["avatar"] = {"uuid": "other", "processing": "x", "name": "Avatar"}
+    docs = FoxNoseFilesLoader(client=_flux([[record]]), collection_path="a").load()
+    assert [d.page_content for d in docs] == ["# Invoice", "Total 40"]
+    first = docs[0].metadata
+    assert first["name"] == "March invoice" and first["page_count"] == 2
+    assert first["untrusted_fields"] == ["content", "scan"]
+
+
 def test_file_mode_joins_pages():
     loader = FoxNoseFilesLoader(
         client=_flux([[RECORD]]),
@@ -403,3 +419,36 @@ def test_explicit_null_reasons_fall_back_to_the_file_block():
     record["data"]["trust"]["reasons"] = None
     docs = FoxNoseFilesLoader(client=_flux([[record]]), collection_path="a").load()
     assert docs[0].metadata["reasons"] == ["hidden_text"]
+
+
+def _leaks_url(error: BaseException) -> bool:
+    seen = [error, error.__cause__, error.__context__]
+    return any("sig=secret" in repr(e) + str(vars(e) if e else "") for e in seen if e) or (
+        error.__cause__ is not None or error.__context__ is not None
+    )
+
+
+def test_a_failed_download_does_not_carry_the_signed_url():
+    def handler(request):
+        raise httpx.ConnectError(f"cannot reach {request.url}", request=request)
+
+    with pytest.raises(ValueError, match=r"page image download failed \(ConnectError\)") as caught:
+        _data_loader(handler).load()
+    assert not _leaks_url(caught.value)
+
+
+async def test_a_failed_async_download_does_not_carry_the_signed_url():
+    def handler(request):
+        raise httpx.ReadTimeout("slow", request=request)
+
+    loader = FoxNoseFilesLoader(
+        async_client=_flux([[RECORD]], is_async=True),
+        collection_path="a",
+        page_images="data",
+        async_management_client=_management(is_async=True),
+        collection_key="k",
+        async_http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    with pytest.raises(ValueError, match=r"page image download failed \(ReadTimeout\)") as caught:
+        [doc async for doc in loader.alazy_load()]
+    assert not _leaks_url(caught.value)

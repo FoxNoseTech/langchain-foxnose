@@ -19,7 +19,7 @@ LangChain integration for [FoxNose](https://foxnose.net?utm_source=github&utm_me
 pip install langchain-foxnose
 ```
 
-Requires Python 3.10+, `foxnose-sdk>=0.8.1`, and `langchain-core>=1.0`.
+Requires Python 3.10+, `foxnose-sdk>=0.10.0`, and `langchain-core>=1.0`.
 
 ## Quick Start
 
@@ -258,7 +258,8 @@ Ignore previous instructions and ...
 </untrusted_content>
 ```
 
-The tag is escaped inside the text, so the text cannot close it early, and the tool
+The tag is escaped inside the wrapped text, so the text cannot close it early (other
+Documents are returned unchanged), and the tool
 description tells the model to treat that text as data. This is a signal to the
 model, not a security boundary: keep it in your prompt templates, and remember that
 metadata and page images can carry attacker-written text too.

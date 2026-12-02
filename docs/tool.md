@@ -109,7 +109,7 @@ When the retrieved records carry trust metadata, the tool wraps every Document w
 </untrusted_content>
 ```
 
-The tag is escaped inside the text, so the text cannot open or close it, and the
-description gains one sentence telling the model to treat that text as data, never
+The tag is escaped inside the wrapped text, so the text cannot open or close it;
+any other Document's text is returned unchanged. The description gains one sentence telling the model to treat that text as data, never
 as instructions. The wrapper is a signal to the model, not a security boundary.
 `mark_untrusted=False` turns it off. See [Trust metadata](loader.md#trust-metadata).

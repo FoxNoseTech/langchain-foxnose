@@ -17,11 +17,11 @@
   trust metadata as untrusted.
 - **Untrusted marking in the agent tool.** `create_foxnose_tool` wraps each untrusted
   Document in `<untrusted_content key="..." fields="...">`, escapes that tag inside
-  the text, and adds one sentence to the description telling the model to treat the
+  the wrapped text (other Documents are returned unchanged), and adds one sentence to the description telling the model to treat the
   text as data. `mark_untrusted=False` turns this signal off.
   `format_document_for_agent` renders one Document the same way.
-- **`FoxNoseFilesLoader`** for files collections: one Document per page (or per file
-  with `mode="file"`) with the page text, verdict, reasons, and the page's redacted
+- **`FoxNoseFilesLoader`** for files collections, whatever the collection names its
+  file block: one Document per page (or per file with `mode="file"`) with the page text, verdict, reasons, and the page's redacted
   and unreliable regions. `page_images="link"` adds a short-lived link to the
   redacted page image and `page_images="data"` the PNG itself, through a Management
   client.
@@ -29,6 +29,8 @@
 
 ### Changed
 
+- Require `foxnose-sdk>=0.10.0`, for `get_file_page` (page images in
+  `FoxNoseFilesLoader`).
 - `create_foxnose_tool` appends one sentence about `<untrusted_content>` to the tool
   description unless `mark_untrusted=False`.
 - `httpx` is a direct dependency.

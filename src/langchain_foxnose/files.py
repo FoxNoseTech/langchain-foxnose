@@ -13,7 +13,7 @@ from langchain_core.document_loaders import BaseLoader
 from langchain_core.documents import Document
 
 from langchain_foxnose._document_mapper import file_pages
-from langchain_foxnose._trust import is_files_record, trust_metadata
+from langchain_foxnose._trust import file_block, is_files_record, trust_metadata
 from langchain_foxnose.loaders import _extract_cursor
 
 PAGE_IMAGE_MAX_BYTES = 20 * 1024 * 1024
@@ -62,7 +62,7 @@ def _check_progress(body: bytearray, deadline: float) -> None:
         raise ValueError(f"page image download took longer than {PAGE_IMAGE_TIMEOUT:.0f} s")
 
 
-def _download_png(client: httpx.Client, url: str) -> bytes:
+def _stream_png(client: httpx.Client, url: str) -> bytes:
     deadline = time.monotonic() + PAGE_IMAGE_TIMEOUT
     with client.stream("GET", url, follow_redirects=False) as response:
         _check_png_response(response)
@@ -73,7 +73,7 @@ def _download_png(client: httpx.Client, url: str) -> bytes:
     return bytes(body)
 
 
-async def _adownload_png(client: httpx.AsyncClient, url: str) -> bytes:
+async def _astream_png(client: httpx.AsyncClient, url: str) -> bytes:
     deadline = time.monotonic() + PAGE_IMAGE_TIMEOUT
     async with client.stream("GET", url, follow_redirects=False) as response:
         _check_png_response(response)
@@ -82,6 +82,27 @@ async def _adownload_png(client: httpx.AsyncClient, url: str) -> bytes:
             body.extend(chunk)
             _check_progress(body, deadline)
     return bytes(body)
+
+
+# An httpx error holds its request, and with it the signed URL. The error raised
+# instead names the error type only, and is raised outside the ``except`` block so
+# it has no ``__context__`` either.
+
+
+def _download_png(client: httpx.Client, url: str) -> bytes:
+    try:
+        return _stream_png(client, url)
+    except httpx.HTTPError as err:
+        name = type(err).__name__
+    raise ValueError(f"page image download failed ({name})")
+
+
+async def _adownload_png(client: httpx.AsyncClient, url: str) -> bytes:
+    try:
+        return await _astream_png(client, url)
+    except httpx.HTTPError as err:
+        name = type(err).__name__
+    raise ValueError(f"page image download failed ({name})")
 
 
 class FoxNoseFilesLoader(BaseLoader):
@@ -211,10 +232,11 @@ class FoxNoseFilesLoader(BaseLoader):
             return []
         sys_raw = result.get("_sys")
         sys_block: Mapping[str, Any] = sys_raw if isinstance(sys_raw, Mapping) else {}
-        file_block = data["file"]
+        block = file_block(data)
         trust = trust_metadata(result, content_fields=None) or {}
-        raw = data.get("trust") if isinstance(data.get("trust"), Mapping) else {}
-        file_trust = file_block.get("trust") if isinstance(file_block.get("trust"), Mapping) else {}
+        raw_trust, block_trust = data.get("trust"), block.get("trust")
+        raw: Mapping[str, Any] = raw_trust if isinstance(raw_trust, Mapping) else {}
+        file_trust: Mapping[str, Any] = block_trust if isinstance(block_trust, Mapping) else {}
         verdict = raw.get("verdict", file_trust.get("verdict"))
         reasons = raw.get("reasons")
         if reasons is None:
@@ -227,12 +249,12 @@ class FoxNoseFilesLoader(BaseLoader):
         base: dict[str, Any] = {
             "key": sys_block.get("key"),
             "folder": sys_block.get("folder"),
-            "page_count": file_block.get("page_count"),
-            "kind": file_block.get("kind"),
-            "mime_type": file_block.get("mime_type"),
-            "name": file_block.get("name"),
-            "original_filename": file_block.get("original_filename"),
-            "processing": file_block.get("processing"),
+            "page_count": block.get("page_count"),
+            "kind": block.get("kind"),
+            "mime_type": block.get("mime_type"),
+            "name": block.get("name"),
+            "original_filename": block.get("original_filename"),
+            "processing": block.get("processing", raw.get("processing")),
             "verdict": verdict,
             "reasons": reasons,
             "trust": trust.get("trust"),

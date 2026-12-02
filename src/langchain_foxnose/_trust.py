@@ -10,7 +10,7 @@ the whole record untrusted. A record without trust metadata says nothing about t
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 RECORD_TRUST_SOURCE = "record_write"
@@ -34,6 +34,11 @@ def _is_str_list(value: Any) -> bool:
 
 def _optional(value: Any, check: Any) -> bool:
     return value is None or check(value)
+
+
+def _absent_or(block: Mapping[str, Any], key: str, check: Callable[[Any], bool]) -> bool:
+    """A field that may be absent, but is never ``None`` when present."""
+    return key not in block or check(block[key])
 
 
 def _pointer_field(pointer: Any) -> str:
@@ -63,13 +68,13 @@ def _record_trust_fields(trust: Any) -> tuple[list[str], bool]:
         _is_int(trust.get("version"))
         and isinstance(trust.get("source"), str)
         and _optional(trust.get("provenance"), lambda v: isinstance(v, str))
-        and _optional(trust.get("screened"), lambda v: isinstance(v, bool))
+        and _absent_or(trust, "screened", lambda v: isinstance(v, bool))
         and _optional(trust.get("verdict"), lambda v: isinstance(v, str))
         and _optional(trust.get("reasons"), _is_str_list)
         and _optional(trust.get("path_format"), lambda v: isinstance(v, str))
         and _is_str_list(trust.get("tainted_paths"))
-        and _optional(writers, lambda v: isinstance(v, Mapping))
-        and _optional(sources, lambda v: isinstance(v, Mapping))
+        and _absent_or(trust, "writers", lambda v: isinstance(v, Mapping))
+        and _absent_or(trust, "sources", lambda v: isinstance(v, Mapping))
     )
     if not ok:
         raise _Malformed
@@ -92,8 +97,8 @@ def _region_ok(value: Any) -> bool:
         isinstance(value, Mapping)
         and _is_int(value.get("page"))
         and isinstance(value.get("reason"), str)
-        and _optional(value.get("boxes"), lambda b: isinstance(b, list))
-        and _optional(value.get("lines"), lambda lines: isinstance(lines, list))
+        and _absent_or(value, "boxes", lambda b: isinstance(b, list))
+        and _absent_or(value, "lines", lambda lines: isinstance(lines, list))
     )
 
 
@@ -106,12 +111,10 @@ def _file_trust_fields(trust: Any) -> tuple[list[str], bool]:
         and isinstance(trust.get("source"), str)
         and isinstance(trust.get("verdict"), str)
         and isinstance(trust.get("processing"), str)
-        and _optional(trust.get("reasons"), _is_str_list)
-        and _optional(
-            trust.get("redacted"), lambda v: isinstance(v, list) and all(map(_region_ok, v))
-        )
-        and _optional(
-            trust.get("unreliable"), lambda v: isinstance(v, list) and all(map(_region_ok, v))
+        and _absent_or(trust, "reasons", _is_str_list)
+        and _absent_or(trust, "redacted", lambda v: isinstance(v, list) and all(map(_region_ok, v)))
+        and _absent_or(
+            trust, "unreliable", lambda v: isinstance(v, list) and all(map(_region_ok, v))
         )
         and _is_str_list(trust.get("tainted_paths"))
     )
@@ -121,13 +124,41 @@ def _file_trust_fields(trust: Any) -> tuple[list[str], bool]:
     return fields, trust["version"] == 1 and trust["source"] == FILE_TRUST_SOURCE
 
 
+def _is_file_block(value: Any) -> bool:
+    return isinstance(value, Mapping) and "uuid" in value and "processing" in value
+
+
 def is_files_record(result: Mapping[str, Any]) -> bool:
-    """Whether a Flux result is a record of a files collection."""
+    """Whether a Flux result is a record of a files collection.
+
+    The file block's key is the collection's own (``file`` by default), so a files
+    record is known by the block's shape (an object with ``uuid`` and
+    ``processing``) or by a ``data.trust`` with source ``end_user_upload``.
+    """
     data = result.get("data")
     if not isinstance(data, Mapping):
         return False
-    file_block = data.get("file")
-    return isinstance(file_block, Mapping) and "processing" in file_block
+    trust = data.get("trust")
+    if isinstance(trust, Mapping) and trust.get("source") == FILE_TRUST_SOURCE:
+        return True
+    return any(_is_file_block(value) for value in data.values())
+
+
+def file_block(data: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The file block of a files record's ``data``, or ``{}`` when it has none.
+
+    The block whose ``uuid`` is the trust object's ``upload`` wins; then ``file``;
+    then the first object with ``uuid`` and ``processing``.
+    """
+    blocks = {key: value for key, value in data.items() if _is_file_block(value)}
+    trust = data.get("trust")
+    upload = trust.get("upload") if isinstance(trust, Mapping) else None
+    for value in blocks.values():
+        if upload is not None and value.get("uuid") == upload:
+            return value
+    if "file" in blocks:
+        return blocks["file"]
+    return next(iter(blocks.values()), {})
 
 
 def trust_metadata(

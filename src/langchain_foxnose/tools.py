@@ -34,15 +34,13 @@ def format_document_for_agent(doc: Document, *, mark_untrusted: bool = True) -> 
 
     With ``mark_untrusted``, a Document whose ``metadata["untrusted"]`` is ``True`` is
     wrapped in ``<untrusted_content key="..." fields="...">``, and the wrapper's tag is
-    escaped inside every Document's text so no text can open or close it. ``key`` is
-    ``metadata["key"]``: the record key with ``include_sys_metadata`` on, unless a
-    ``data`` field named ``key`` replaced it.
+    escaped inside its text so the text cannot open or close it. Any other Document's
+    text is returned as it is. ``key`` is ``metadata["key"]``: the record key with
+    ``include_sys_metadata`` on, unless a ``data`` field named ``key`` replaced it.
     """
-    if not mark_untrusted:
+    if not mark_untrusted or doc.metadata.get("untrusted") is not True:
         return doc.page_content
     text = _neutralize(doc.page_content)
-    if doc.metadata.get("untrusted") is not True:
-        return text
     key = html.escape(str(doc.metadata.get("key", "")), quote=True)
     fields = doc.metadata.get("untrusted_fields") or []
     names = html.escape(",".join(str(f) for f in fields), quote=True)

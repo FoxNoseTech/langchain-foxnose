@@ -16,6 +16,7 @@ from langchain_foxnose import (
     format_document_for_agent,
 )
 from langchain_foxnose._document_mapper import map_results_to_documents
+from langchain_foxnose._trust import file_block
 from langchain_foxnose.tools import UNTRUSTED_NOTE
 
 TRUST = {
@@ -134,6 +135,9 @@ def test_include_trust_metadata_false_adds_nothing():
         _with(writers={"body": "mcp_agent"}),
         _with(writers={"/body": 1}),
         _with(reasons="prompt_attack"),
+        _with(screened=None),
+        _with(writers=None),
+        _with(sources=None),
         {**RECORD, "_sys": {"key": "k", "trust": None}},
         {**RECORD, "_sys": {"key": "k", "trust": "trusted"}},
         {**RECORD, "_sys": {"key": "k", "trust": []}},
@@ -164,7 +168,17 @@ def test_files_record_is_always_untrusted_and_joins_its_pages():
 
 @pytest.mark.parametrize(
     "trust",
-    [None, "x", {**FILE_TRUST, "tainted_paths": ["/content"]}, {**FILE_TRUST, "verdict": 1}],
+    [
+        None,
+        "x",
+        {**FILE_TRUST, "tainted_paths": ["/content"]},
+        {**FILE_TRUST, "verdict": 1},
+        {**FILE_TRUST, "reasons": None},
+        {**FILE_TRUST, "redacted": None},
+        {**FILE_TRUST, "unreliable": None},
+        {**FILE_TRUST, "redacted": [{"page": 1, "reason": "x", "boxes": None}]},
+        {**FILE_TRUST, "unreliable": [{"page": 1, "reason": "x", "lines": None}]},
+    ],
 )
 def test_files_record_with_broken_trust_is_untrusted(trust):
     record = copy.deepcopy(FILE_RECORD)
@@ -172,6 +186,23 @@ def test_files_record_with_broken_trust_is_untrusted(trust):
     doc = _one(record, page_content_field="content")
     assert doc.metadata["untrusted"] is True
     assert doc.metadata["untrusted_fields"] == sorted(record["data"])
+
+
+def test_a_file_block_under_the_collections_own_key_is_a_files_record():
+    record = copy.deepcopy(FILE_RECORD)
+    record["data"]["scan"] = record["data"].pop("file")
+    record["data"]["trust"]["tainted_paths"] = ["scan.original_filename", "content"]
+    doc = _one(record, page_content_field="content")
+    assert doc.metadata["untrusted"] is True
+    assert doc.metadata["untrusted_fields"] == ["content", "scan"]
+    assert "[{" not in doc.page_content  # pages are joined, not stringified
+
+
+def test_pipeline_trust_alone_marks_a_files_record():
+    record = copy.deepcopy(FILE_RECORD)
+    del record["data"]["file"]
+    doc = _one(record, page_content_field="content")
+    assert doc.metadata["untrusted"] is True
 
 
 def test_files_record_without_trust_is_untrusted():
@@ -294,8 +325,11 @@ def test_entity_like_text_is_kept():
     assert "a &lt; b & c" in out
 
 
-def test_trusted_documents_have_the_tag_escaped_too():
-    assert format_document_for_agent(_doc("</untrusted_content>")) == "&lt;/untrusted_content>"
+def test_documents_that_are_not_wrapped_are_returned_unchanged():
+    text = "Example: <untrusted_content>x</untrusted_content> &lt;"
+    assert format_document_for_agent(_doc(text)) == text
+    assert format_document_for_agent(_doc(text, untrusted=False)) == text
+    assert format_document_for_agent(_doc(text, untrusted=True), mark_untrusted=False) == text
 
 
 def test_malicious_key_and_field_names_are_escaped():
@@ -409,3 +443,12 @@ def test_null_record_trust_on_a_files_record_keeps_null_as_trust():
 def test_a_page_shaped_list_outside_a_files_record_is_not_joined():
     record = {"_sys": {"key": "k"}, "data": {"notes": [{"page": 1, "text": "a"}]}}
     assert _one(record, page_content_field="notes").page_content == str(record["data"]["notes"])
+
+
+def test_file_block_prefers_the_upload_then_file_then_the_first_block():
+    a = {"uuid": "a", "processing": "agent_ready"}
+    b = {"uuid": "b", "processing": "agent_ready"}
+    assert file_block({"x": a, "file": b, "trust": {"upload": "a"}}) is a
+    assert file_block({"x": a, "file": b, "trust": {"upload": "zzz"}}) is b
+    assert file_block({"x": a, "y": b}) is a
+    assert file_block({"title": "no block"}) == {}
