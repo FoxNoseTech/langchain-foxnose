@@ -50,7 +50,12 @@ FILE_TRUST = {
 FILE_RECORD = {
     "_sys": {"key": "inv-1", "folder": "attachments"},
     "data": {
-        "file": {"uuid": "9b1e", "kind": "document", "processing": "agent_ready"},
+        "file": {
+            "uuid": "9b1e",
+            "kind": "document",
+            "processing": "agent_ready",
+            "tainted_paths": ["file.original_filename", "content"],
+        },
         "content": [{"page": 2, "text": "Page two"}, {"page": 1, "text": "Page one"}],
         "content_flags": {},
         "trust": FILE_TRUST,
@@ -174,6 +179,34 @@ def test_files_record_is_always_untrusted_and_joins_its_pages():
     assert doc.metadata["trust"] == FILE_TRUST
 
 
+REGION = {"page": 1, "reason": "low_legibility", "boxes": [[0.1, 0.2, 0.3, 0.4]]}
+FLAG = {"page": 2, "reason": "low_confidence", "scope": "line", "lines": [3], "boxes": []}
+
+
+def _drop(mapping: dict[str, Any], key: str) -> dict[str, Any]:
+    return {k: v for k, v in mapping.items() if k != key}
+
+
+def _regions(**changes: Any) -> dict[str, Any]:
+    return {**FILE_TRUST, "redacted": [{**REGION, **changes}]}
+
+
+def _flags(**changes: Any) -> dict[str, Any]:
+    return {**FILE_TRUST, "unreliable": [{**FLAG, **changes}]}
+
+
+def test_full_regions_and_flags_are_read():
+    record = copy.deepcopy(FILE_RECORD)
+    record["data"]["trust"] = {**FILE_TRUST, "redacted": [REGION], "unreliable": [FLAG]}
+    doc = _one(record, page_content_field="content")
+    assert doc.metadata["untrusted_fields"] == ["content", "file"]
+    record["data"]["trust"] = _flags(scope=None, boxes=[[0, 0.5, 1, 1]])
+    assert _one(record, page_content_field="content").metadata["untrusted_fields"] == [
+        "content",
+        "file",
+    ]
+
+
 @pytest.mark.parametrize(
     "trust",
     [
@@ -184,20 +217,21 @@ def test_files_record_is_always_untrusted_and_joins_its_pages():
         {**FILE_TRUST, "reasons": None},
         {**FILE_TRUST, "redacted": None},
         {**FILE_TRUST, "unreliable": None},
-        {**FILE_TRUST, "redacted": [{"page": 1, "reason": "x", "boxes": None}]},
-        {**FILE_TRUST, "unreliable": [{"page": 1, "reason": "x", "lines": None}]},
-        *[
-            {k: v for k, v in FILE_TRUST.items() if k != field}
-            for field in ("upload", "reasons", "redacted", "unreliable")
-        ],
+        # every field FoxNose sends is required
+        *[_drop(FILE_TRUST, field) for field in FILE_TRUST],
+        *[{**FILE_TRUST, "redacted": [_drop(REGION, field)]} for field in REGION],
+        *[{**FILE_TRUST, "unreliable": [_drop(FLAG, field)]} for field in FLAG],
+        {**FILE_TRUST, "upload": None},
         {**FILE_TRUST, "upload": 123},
-        {**FILE_TRUST, "redacted": [{"page": 1, "reason": "x", "boxes": [{"secret": "s"}]}]},
-        {**FILE_TRUST, "redacted": [{"page": 1, "reason": "x", "boxes": [[0.1, "0.2"]]}]},
-        {**FILE_TRUST, "redacted": [{"page": 1, "reason": "x", "boxes": [[True, 0, 1, 1]]}]},
-        {**FILE_TRUST, "redacted": [{"page": 1, "reason": "x", "boxes": [[float("inf")]]}]},
-        {**FILE_TRUST, "unreliable": [{"page": 1, "reason": "x", "lines": ["three"]}]},
-        {**FILE_TRUST, "unreliable": [{"page": 1, "reason": "x", "lines": [True]}]},
-        {**FILE_TRUST, "unreliable": [{"page": 1, "reason": "x", "scope": {}}]},
+        _regions(boxes=None),
+        _regions(boxes=[{"secret": "s"}]),
+        _regions(boxes=[[0.1, "0.2"]]),
+        _regions(boxes=[[True, 0, 1, 1]]),
+        _regions(boxes=[[float("inf")]]),
+        _flags(lines=None),
+        _flags(lines=["three"]),
+        _flags(lines=[True]),
+        _flags(scope={}),
     ],
 )
 def test_files_record_with_broken_trust_is_untrusted(trust):
@@ -216,6 +250,40 @@ def test_a_file_block_under_the_collections_own_key_is_a_files_record():
     assert doc.metadata["untrusted"] is True
     assert doc.metadata["untrusted_fields"] == ["content", "scan"]
     assert "[{" not in doc.page_content  # pages are joined, not stringified
+
+
+def test_a_customer_component_with_uuid_and_processing_is_not_a_file_block():
+    record = {
+        "_sys": {"key": "k"},
+        "data": {
+            "asset": {"uuid": "customer-id", "processing": "done"},
+            "content": [{"page": 1, "text": "a"}],
+        },
+    }
+    doc = _one(record, page_content_field="content")
+    assert "untrusted" not in doc.metadata
+    assert doc.page_content == str(record["data"]["content"])
+
+
+def test_a_file_trust_object_with_an_unknown_source_is_read_not_skipped():
+    # trust-only projection: no file block, a source this package does not know
+    record = {
+        "_sys": {"key": "k"},
+        "data": {"trust": {**FILE_TRUST, "source": "future_source"}, "body": "x"},
+    }
+    doc = _one(record)
+    assert doc.metadata["untrusted"] is True
+    assert doc.metadata["untrusted_fields"] == ["body", "trust"]
+
+
+def test_unrecognized_trust_lists_only_the_real_data_fields():
+    # the paths an unrecognized object lists are not read
+    doc = _one(_with(version=2, tainted_paths=["/ghost"]), page_content_field="subject")
+    assert doc.metadata["untrusted_fields"] == ["body", "status", "subject"]
+    record = copy.deepcopy(FILE_RECORD)
+    record["data"]["trust"] = {**FILE_TRUST, "version": 2, "tainted_paths": ["ghost"]}
+    doc = _one(record, page_content_field="content")
+    assert doc.metadata["untrusted_fields"] == sorted(record["data"])
 
 
 def test_pipeline_trust_alone_marks_a_files_record():
@@ -436,9 +504,16 @@ def test_a_non_files_list_field_keeps_its_text_form():
     assert doc.page_content == str(record["data"]["comments"])
 
 
-def test_a_files_content_without_valid_pages_keeps_its_text_form():
+@pytest.mark.parametrize("content", [[{"text": "x", "page": "1"}], [None, "loose"], []])
+def test_a_files_content_without_valid_pages_is_no_text(content):
     record = copy.deepcopy(FILE_RECORD)
-    record["data"]["content"] = [{"text": "x", "page": "1"}]
+    record["data"]["content"] = content
+    assert _one(record, page_content_field="content").page_content == ""
+
+
+def test_a_files_content_that_is_not_a_list_keeps_its_text_form():
+    record = copy.deepcopy(FILE_RECORD)
+    record["data"]["content"] = {"page": 1, "text": "x"}
     doc = _one(record, page_content_field="content")
     assert doc.page_content == str(record["data"]["content"])
 
@@ -480,9 +555,11 @@ def test_a_page_shaped_list_outside_a_files_record_is_not_joined():
 
 
 def test_file_block_prefers_the_upload_then_file_then_the_first_block():
-    a = {"uuid": "a", "processing": "agent_ready"}
-    b = {"uuid": "b", "processing": "agent_ready"}
+    a = {"uuid": "a", "processing": "agent_ready", "tainted_paths": []}
+    b = {"uuid": "b", "processing": "agent_ready", "tainted_paths": []}
     assert file_block({"x": a, "file": b, "trust": {"upload": "a"}}) is a
     assert file_block({"x": a, "file": b, "trust": {"upload": "zzz"}}) is b
     assert file_block({"x": a, "y": b}) is a
     assert file_block({"title": "no block"}) == {}
+    # uuid and processing alone are a customer component, not a file block
+    assert file_block({"asset": {"uuid": "a", "processing": "done"}}) == {}

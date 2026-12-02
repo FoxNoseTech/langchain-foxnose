@@ -208,12 +208,12 @@ def file_pages(value: Any) -> list[tuple[int, str]] | None:
 
 
 def _as_text(value: Any, separator: str, pages_field: bool = False) -> str:
-    """A field value as text. A files record's ``content`` joins its page texts."""
+    """A field value as text. A files record's ``content`` joins its page texts; a
+    list without a valid page is no text at all, never the list's ``str()``."""
     if value is None:
         return ""
     if isinstance(value, str):
         return value
-    pages = file_pages(value) if pages_field else None
-    if pages is not None:
-        return separator.join(text for _, text in pages)
+    if pages_field and isinstance(value, list):
+        return separator.join(text for _, text in file_pages(value) or [])
     return str(value)

@@ -11,7 +11,7 @@
   delivered), `untrusted_fields` (tainted top-level fields) and `untrusted` (whether
   `page_content` is built from a tainted field). Trust metadata that is malformed,
   lacks a field FoxNose always sends, or is of an unknown version or source, makes
-  the whole record untrusted. A files
+  the whole record untrusted: `untrusted_fields` lists every field of `data`. A files
   record is always untrusted. Set independently of `include_sys_metadata`;
   `include_trust_metadata=False` turns it off.
 - `require_trust_metadata=True` on the retriever and loader treats a record without
@@ -22,11 +22,15 @@
   text as data. `mark_untrusted=False` turns this signal off.
   `format_document_for_agent` renders one Document the same way.
 - **`FoxNoseFilesLoader`** for files collections, whatever the collection names its
-  file block: one Document per page (or per file with `mode="file"`) with the page text, verdict, reasons, and the page's redacted
+  file block (an object with `uuid`, `processing` and `tainted_paths`; a record is
+  also known as a files record by its file trust object): one Document per page (or per file with `mode="file"`) with the page text, verdict, reasons, and the page's redacted
   and unreliable regions. `page_images="link"` adds a short-lived link to the
   redacted page image and `page_images="data"` the PNG itself, through a Management
-  client; each download has a 30-second timeout, whatever the HTTP client's own.
-  Entries of `content` that are not pages are skipped, and the other pages kept.
+  client. Each network wait of a download times out after 30 seconds, whatever the
+  HTTP client's own timeout; an async download stops at 30 seconds in all, and a
+  sync one when its headers or a chunk arrive more than 30 seconds after it started.
+  Entries of `content` that are not pages are skipped, and the other pages kept; a
+  `content` list with no valid page gives no text.
 - `page_content_field="content"` on a files record joins its page texts.
 
 ### Changed

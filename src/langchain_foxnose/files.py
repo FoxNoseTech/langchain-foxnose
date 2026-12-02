@@ -69,8 +69,10 @@ def _check_progress(body: bytearray, deadline: float) -> None:
 
 # Each request carries its own timeout, so a given client configured without one
 # still cannot wait longer than ``PAGE_IMAGE_TIMEOUT`` for a connection, the headers
-# or the next chunk; the total is checked between chunks (and bounded outright on the
-# async path).
+# or the next chunk. The async path bounds the whole download outright. httpx has no
+# total timeout for a sync stream, so the sync path checks the total when the headers
+# arrive and after every chunk: a stalled read can run past it, until that read's own
+# timeout.
 
 
 def _stream_png(client: httpx.Client, url: str) -> bytes:
@@ -78,6 +80,7 @@ def _stream_png(client: httpx.Client, url: str) -> bytes:
     with client.stream("GET", url, follow_redirects=False, timeout=PAGE_IMAGE_TIMEOUT) as response:
         _check_png_response(response)
         body = bytearray()
+        _check_progress(body, deadline)
         for chunk in response.iter_bytes():
             body.extend(chunk)
             _check_progress(body, deadline)
@@ -140,8 +143,9 @@ class FoxNoseFilesLoader(BaseLoader):
     - ``page_images="link"`` adds ``page_image_url`` and ``page_image_expires_at``:
       a short-lived link to the redacted PNG. The link works for whoever holds it until
       it expires, so tracing, logging or storing Document metadata leaks it.
-    - ``page_images="data"`` downloads the PNG (no redirects, 30 s timeout, at most
-      20 MiB) and adds ``page_image`` (base64) and ``page_image_mime_type``.
+    - ``page_images="data"`` downloads the PNG (no redirects, at most 20 MiB, 30 s
+      timeouts as ``http_client`` and ``async_http_client`` describe) and adds
+      ``page_image`` (base64) and ``page_image_mime_type``.
 
     Each page image is one ``get_file_page`` call; a ``429`` from it is retried as
     the Management client's retry settings allow.
@@ -176,7 +180,8 @@ class FoxNoseFilesLoader(BaseLoader):
         collection_key: The collection's ``key`` in the Management API, for page images.
         http_client: ``httpx.Client`` for ``page_images="data"``; one is made per load
             by default. Each download waits at most 30 s for a connection, the
-            headers or the next chunk, whatever the client's own timeout.
+            headers or the next chunk, whatever the client's own timeout, and stops
+            when the headers or a chunk arrive more than 30 s after it started.
         async_http_client: ``httpx.AsyncClient`` for ``page_images="data"``. Each
             download takes at most 30 s in all.
     """

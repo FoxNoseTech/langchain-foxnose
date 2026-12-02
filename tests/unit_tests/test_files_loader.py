@@ -43,6 +43,7 @@ RECORD = {
             "original_filename": "invoice_march.pdf",
             "processing": "agent_ready",
             "trust": {"verdict": "suspicious", "reasons": ["hidden_text"]},
+            "tainted_paths": ["file.original_filename", "content"],
         },
         "content": [{"page": 2, "text": "Total 40"}, {"page": 1, "text": "# Invoice"}],
         "content_flags": {},
@@ -52,7 +53,7 @@ RECORD = {
 STORAGE_ONLY = {
     "_sys": {"key": "zip-1", "folder": "attachments"},
     "data": {
-        "file": {"uuid": "z", "processing": "storage_only", "name": "a.zip"},
+        "file": {"uuid": "z", "processing": "storage_only", "name": "a.zip", "tainted_paths": []},
         "trust": {**FILE_TRUST, "processing": "storage_only", "tainted_paths": []},
     },
 }
@@ -106,8 +107,13 @@ def test_a_file_block_under_the_collections_own_key_is_read():
         **FILE_TRUST,
         "tainted_paths": ["scan.original_filename", "content"],
     }
-    # a customer component that also has uuid and processing is not the upload's block
-    record["data"]["avatar"] = {"uuid": "other", "processing": "x", "name": "Avatar"}
+    # another block with a file block's keys is not the upload's block
+    record["data"]["avatar"] = {
+        "uuid": "other",
+        "processing": "x",
+        "tainted_paths": [],
+        "name": "Avatar",
+    }
     docs = FoxNoseFilesLoader(client=_flux([[record]]), collection_path="a").load()
     assert [d.page_content for d in docs] == ["# Invoice", "Total 40"]
     first = docs[0].metadata
@@ -371,16 +377,74 @@ async def test_async_load_needs_the_async_clients():
         await loader.aload()
 
 
-def test_a_slow_download_hits_the_total_deadline(monkeypatch):
+class _Clock:
+    """A monotonic clock the test moves by hand."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def test_a_slow_sync_download_stops_at_the_first_chunk_past_the_deadline(monkeypatch):
     import langchain_foxnose.files as files
 
-    monkeypatch.setattr(files, "PAGE_IMAGE_TIMEOUT", -1.0)
+    clock = _Clock()
+    monkeypatch.setattr(files.time, "monotonic", clock)
+    read = []
+
+    def body():
+        for i in range(5):
+            # each chunk arrives 10 s after the last: the fourth is at 40 s
+            clock.now += 10
+            read.append(i)
+            yield PNG[:8]
 
     def handler(request):
-        return httpx.Response(200, headers={"Content-Type": "image/png"}, content=PNG)
+        return httpx.Response(200, headers={"Content-Type": "image/png"}, content=body())
 
-    with pytest.raises(ValueError, match="longer than"):
+    with pytest.raises(ValueError, match="longer than 30 s"):
         _data_loader(handler).load()
+    assert read == [0, 1, 2, 3]
+
+
+def test_a_sync_download_whose_headers_come_late_stops_before_the_body(monkeypatch):
+    import langchain_foxnose.files as files
+
+    clock = _Clock()
+    monkeypatch.setattr(files.time, "monotonic", clock)
+    read = []
+
+    def body():
+        read.append("body")
+        yield PNG
+
+    def handler(request):
+        clock.now += PAGE_IMAGE_TIMEOUT + 1
+        return httpx.Response(200, headers={"Content-Type": "image/png"}, content=body())
+
+    with pytest.raises(ValueError, match="longer than 30 s"):
+        _data_loader(handler).load()
+    assert read == []
+
+
+def test_a_sync_download_within_the_deadline_is_kept(monkeypatch):
+    import langchain_foxnose.files as files
+
+    clock = _Clock()
+    monkeypatch.setattr(files.time, "monotonic", clock)
+
+    def body():
+        for i in range(0, len(PNG), 8):
+            clock.now += 29 / len(PNG) * 8
+            yield PNG[i : i + 8]
+
+    def handler(request):
+        return httpx.Response(200, headers={"Content-Type": "image/png"}, content=body())
+
+    docs = _data_loader(handler).load()
+    assert docs and all("page_image" in doc.metadata for doc in docs)
 
 
 def test_a_given_client_without_a_timeout_still_gets_one_per_request():

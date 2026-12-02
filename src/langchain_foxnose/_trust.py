@@ -109,33 +109,33 @@ def _region_ok(value: Any) -> bool:
         isinstance(value, Mapping)
         and _is_int(value.get("page"))
         and isinstance(value.get("reason"), str)
-        and _absent_or(value, "boxes", lambda b: isinstance(b, list) and all(map(_is_box, b)))
+        and isinstance(value.get("boxes"), list)
+        and all(map(_is_box, value["boxes"]))
     )
 
 
 def _flag_ok(value: Any) -> bool:
     return (
         _region_ok(value)
-        and _optional(value.get("scope"), lambda v: isinstance(v, str))
-        and _absent_or(
-            value, "lines", lambda lines: isinstance(lines, list) and all(map(_is_int, lines))
-        )
+        and "scope" in value
+        and _optional(value["scope"], lambda v: isinstance(v, str))
+        and isinstance(value.get("lines"), list)
+        and all(map(_is_int, value["lines"]))
     )
 
 
 def _file_trust_fields(trust: Any) -> tuple[list[str], bool]:
     """Tainted fields of a files record's ``data.trust``, and whether it is recognized.
 
-    ``upload``, ``reasons``, ``redacted`` and ``unreliable`` are always present in the
-    object FoxNose sends; one that is missing makes it malformed.
+    Every field is always present in the object FoxNose sends (a region's ``boxes``;
+    a flag's ``scope`` and ``lines`` too); one that is missing makes it malformed.
     """
     if not isinstance(trust, Mapping):
         raise _Malformed
     ok = (
         _is_int(trust.get("version"))
         and isinstance(trust.get("source"), str)
-        and "upload" in trust
-        and _optional(trust["upload"], lambda v: isinstance(v, str))
+        and isinstance(trust.get("upload"), str)
         and isinstance(trust.get("verdict"), str)
         and isinstance(trust.get("processing"), str)
         and _is_str_list(trust.get("reasons"))
@@ -151,22 +151,36 @@ def _file_trust_fields(trust: Any) -> tuple[list[str], bool]:
     return fields, trust["version"] == 1 and trust["source"] == FILE_TRUST_SOURCE
 
 
+_FILE_BLOCK_KEYS = ("uuid", "processing", "tainted_paths")
+_FILE_TRUST_KEYS = ("upload", "verdict", "tainted_paths")
+
+
 def _is_file_block(value: Any) -> bool:
-    return isinstance(value, Mapping) and "uuid" in value and "processing" in value
+    # The keys the upload pipeline writes; a customer component with only some of
+    # them is not a file block.
+    return isinstance(value, Mapping) and all(key in value for key in _FILE_BLOCK_KEYS)
+
+
+def _is_file_trust_shaped(value: Any) -> bool:
+    # By its source, or by the keys only a file trust object has, so an unknown
+    # source is read (and not recognized) instead of skipped.
+    return isinstance(value, Mapping) and (
+        value.get("source") == FILE_TRUST_SOURCE or all(key in value for key in _FILE_TRUST_KEYS)
+    )
 
 
 def is_files_record(result: Mapping[str, Any]) -> bool:
     """Whether a Flux result is a record of a files collection.
 
-    The file block's key is the collection's own (``file`` by default), so a files
-    record is known by the block's shape (an object with ``uuid`` and
-    ``processing``) or by a ``data.trust`` with source ``end_user_upload``.
+    A files record is known by its ``data.trust`` (source ``end_user_upload``, or
+    the ``upload``, ``verdict`` and ``tainted_paths`` keys), or by its file block:
+    under the collection's own key (``file`` by default), an object with ``uuid``,
+    ``processing`` and ``tainted_paths``.
     """
     data = result.get("data")
     if not isinstance(data, Mapping):
         return False
-    trust = data.get("trust")
-    if isinstance(trust, Mapping) and trust.get("source") == FILE_TRUST_SOURCE:
+    if _is_file_trust_shaped(data.get("trust")):
         return True
     return any(_is_file_block(value) for value in data.values())
 
@@ -175,7 +189,7 @@ def file_block(data: Mapping[str, Any]) -> Mapping[str, Any]:
     """The file block of a files record's ``data``, or ``{}`` when it has none.
 
     The block whose ``uuid`` is the trust object's ``upload`` wins; then ``file``;
-    then the first object with ``uuid`` and ``processing``.
+    then the first file block (``uuid``, ``processing`` and ``tainted_paths``).
     """
     blocks = {key: value for key, value in data.items() if _is_file_block(value)}
     trust = data.get("trust")
@@ -239,8 +253,8 @@ def trust_metadata(
             whole_record = True
 
     if whole_record:
-        everything = sorted(set(all_fields) | tainted)
-        return {"trust": raw_trust, "untrusted": True, "untrusted_fields": everything}
+        # every field of data, and none of the paths an unread object lists
+        return {"trust": raw_trust, "untrusted": True, "untrusted_fields": all_fields}
     if files:
         untrusted = True
     elif content_fields is None:
