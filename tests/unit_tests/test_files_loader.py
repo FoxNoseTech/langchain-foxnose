@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import copy
+import time
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any
@@ -13,7 +15,7 @@ import httpx
 import pytest
 
 from langchain_foxnose import FoxNoseFilesLoader
-from langchain_foxnose.files import PAGE_IMAGE_MAX_BYTES
+from langchain_foxnose.files import PAGE_IMAGE_MAX_BYTES, PAGE_IMAGE_TIMEOUT
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 FILE_TRUST = {
@@ -125,6 +127,13 @@ def test_file_mode_joins_pages():
     assert doc.metadata["pages"] == [1, 2]
     assert len(doc.metadata["redacted"]) == 1 and len(doc.metadata["unreliable"]) == 1
     assert doc.metadata["untrusted"] is True
+
+
+def test_the_valid_pages_of_a_content_list_with_invalid_entries_are_kept():
+    record = copy.deepcopy(RECORD)
+    record["data"]["content"] = [None, {"page": 1, "text": "valid"}, {"page": 2}, "x"]
+    docs = FoxNoseFilesLoader(client=_flux([[record]]), collection_path="a").load()
+    assert [(d.metadata["page"], d.page_content) for d in docs] == [(1, "valid")]
 
 
 def test_storage_only_and_non_files_records_yield_nothing():
@@ -372,6 +381,47 @@ def test_a_slow_download_hits_the_total_deadline(monkeypatch):
 
     with pytest.raises(ValueError, match="longer than"):
         _data_loader(handler).load()
+
+
+def test_a_given_client_without_a_timeout_still_gets_one_per_request():
+    seen = []
+
+    def handler(request):
+        seen.append(request.extensions["timeout"])
+        return httpx.Response(200, headers={"Content-Type": "image/png"}, content=PNG)
+
+    loader = _data_loader(handler)
+    loader.http_client = httpx.Client(transport=httpx.MockTransport(handler), timeout=None)
+    loader.load()
+    assert seen and all(
+        timeout == dict.fromkeys(("connect", "read", "write", "pool"), PAGE_IMAGE_TIMEOUT)
+        for timeout in seen
+    )
+
+
+async def test_a_stalled_async_download_hits_the_total_deadline(monkeypatch):
+    import langchain_foxnose.files as files
+
+    monkeypatch.setattr(files, "PAGE_IMAGE_TIMEOUT", 0.05)
+
+    async def handler(request):
+        await asyncio.sleep(30)  # never answers in time
+        return httpx.Response(200, headers={"Content-Type": "image/png"}, content=PNG)
+
+    loader = FoxNoseFilesLoader(
+        async_client=_flux([[RECORD]], is_async=True),
+        collection_path="a",
+        page_images="data",
+        async_management_client=_management(is_async=True),
+        collection_key="k",
+        async_http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler), timeout=None),
+    )
+    started = time.monotonic()
+    with pytest.raises(ValueError, match="longer than") as caught:
+        await loader.aload()
+    assert time.monotonic() - started < 5
+    assert "sig=secret" not in str(caught.value)
+    assert caught.value.__context__ is None
 
 
 def test_an_owned_http_client_is_closed_and_a_given_one_is_not(monkeypatch):

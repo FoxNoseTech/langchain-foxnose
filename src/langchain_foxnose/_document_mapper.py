@@ -49,7 +49,13 @@ def map_results_to_documents(
 
     Returns:
         A list of :class:`langchain_core.documents.Document` objects.
+
+    Raises:
+        ValueError: ``require_trust_metadata`` is on and ``include_trust_metadata``
+            is off.
     """
+    if require_trust_metadata and not include_trust_metadata:
+        raise ValueError("require_trust_metadata=True needs include_trust_metadata=True")
     documents: list[Document] = []
 
     for result in results:
@@ -185,18 +191,18 @@ def _get_content_fields(
 def file_pages(value: Any) -> list[tuple[int, str]] | None:
     """The pages of a files record's ``content``: ``(page, text)`` sorted by page.
 
-    Entries without an integer ``page`` and a string ``text`` are left out; repeated
-    page numbers keep their order. ``None`` when ``value`` is not a list of pages or
-    holds no valid page.
+    Entries that are not an object with an integer ``page`` and a string ``text`` are
+    left out, and the valid ones kept; repeated page numbers keep their order. ``None``
+    when ``value`` is not a list or holds no valid page.
     """
-    if not isinstance(value, list) or not value:
-        return None
-    if not all(isinstance(item, dict) and "text" in item for item in value):
+    if not isinstance(value, list):
         return None
     pages = [
         (item["page"], item["text"])
         for item in value
-        if type(item.get("page")) is int and isinstance(item.get("text"), str)
+        if isinstance(item, dict)
+        and type(item.get("page")) is int
+        and isinstance(item.get("text"), str)
     ]
     return sorted(pages, key=lambda pair: pair[0]) if pages else None
 

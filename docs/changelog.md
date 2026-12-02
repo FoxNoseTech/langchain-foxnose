@@ -10,7 +10,8 @@
   `FoxNoseLoader` and `map_results_to_documents` add `trust` (the object as
   delivered), `untrusted_fields` (tainted top-level fields) and `untrusted` (whether
   `page_content` is built from a tainted field). Trust metadata that is malformed,
-  or of an unknown version or source, makes the whole record untrusted. A files
+  lacks a field FoxNose always sends, or is of an unknown version or source, makes
+  the whole record untrusted. A files
   record is always untrusted. Set independently of `include_sys_metadata`;
   `include_trust_metadata=False` turns it off.
 - `require_trust_metadata=True` on the retriever and loader treats a record without
@@ -24,7 +25,8 @@
   file block: one Document per page (or per file with `mode="file"`) with the page text, verdict, reasons, and the page's redacted
   and unreliable regions. `page_images="link"` adds a short-lived link to the
   redacted page image and `page_images="data"` the PNG itself, through a Management
-  client.
+  client; each download has a 30-second timeout, whatever the HTTP client's own.
+  Entries of `content` that are not pages are skipped, and the other pages kept.
 - `page_content_field="content"` on a files record joins its page texts.
 
 ### Changed

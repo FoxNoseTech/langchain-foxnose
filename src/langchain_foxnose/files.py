@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import time
 from collections.abc import AsyncIterator, Iterator, Mapping
@@ -55,16 +56,26 @@ def _too_large() -> ValueError:
     return ValueError(f"page image is larger than {PAGE_IMAGE_MAX_BYTES} bytes")
 
 
+def _too_slow() -> ValueError:
+    return ValueError(f"page image download took longer than {PAGE_IMAGE_TIMEOUT:.0f} s")
+
+
 def _check_progress(body: bytearray, deadline: float) -> None:
     if len(body) > PAGE_IMAGE_MAX_BYTES:
         raise _too_large()
     if time.monotonic() > deadline:
-        raise ValueError(f"page image download took longer than {PAGE_IMAGE_TIMEOUT:.0f} s")
+        raise _too_slow()
+
+
+# Each request carries its own timeout, so a given client configured without one
+# still cannot wait longer than ``PAGE_IMAGE_TIMEOUT`` for a connection, the headers
+# or the next chunk; the total is checked between chunks (and bounded outright on the
+# async path).
 
 
 def _stream_png(client: httpx.Client, url: str) -> bytes:
     deadline = time.monotonic() + PAGE_IMAGE_TIMEOUT
-    with client.stream("GET", url, follow_redirects=False) as response:
+    with client.stream("GET", url, follow_redirects=False, timeout=PAGE_IMAGE_TIMEOUT) as response:
         _check_png_response(response)
         body = bytearray()
         for chunk in response.iter_bytes():
@@ -75,7 +86,9 @@ def _stream_png(client: httpx.Client, url: str) -> bytes:
 
 async def _astream_png(client: httpx.AsyncClient, url: str) -> bytes:
     deadline = time.monotonic() + PAGE_IMAGE_TIMEOUT
-    async with client.stream("GET", url, follow_redirects=False) as response:
+    async with client.stream(
+        "GET", url, follow_redirects=False, timeout=PAGE_IMAGE_TIMEOUT
+    ) as response:
         _check_png_response(response)
         body = bytearray()
         async for chunk in response.aiter_bytes():
@@ -99,9 +112,13 @@ def _download_png(client: httpx.Client, url: str) -> bytes:
 
 async def _adownload_png(client: httpx.AsyncClient, url: str) -> bytes:
     try:
-        return await _astream_png(client, url)
+        return await asyncio.wait_for(_astream_png(client, url), PAGE_IMAGE_TIMEOUT)
+    except asyncio.TimeoutError:
+        name = None
     except httpx.HTTPError as err:
         name = type(err).__name__
+    if name is None:
+        raise _too_slow()
     raise ValueError(f"page image download failed ({name})")
 
 
@@ -158,8 +175,10 @@ class FoxNoseFilesLoader(BaseLoader):
             with ``alazy_load``.
         collection_key: The collection's ``key`` in the Management API, for page images.
         http_client: ``httpx.Client`` for ``page_images="data"``; one is made per load
-            by default.
-        async_http_client: ``httpx.AsyncClient`` for ``page_images="data"``.
+            by default. Each download waits at most 30 s for a connection, the
+            headers or the next chunk, whatever the client's own timeout.
+        async_http_client: ``httpx.AsyncClient`` for ``page_images="data"``. Each
+            download takes at most 30 s in all.
     """
 
     def __init__(

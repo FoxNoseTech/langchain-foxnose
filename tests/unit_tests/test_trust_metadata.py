@@ -69,6 +69,12 @@ def _with(**changes: Any) -> dict[str, Any]:
     return record
 
 
+def _without(field: str) -> dict[str, Any]:
+    record = copy.deepcopy(RECORD)
+    del record["_sys"]["trust"][field]
+    return record
+
+
 # -- metadata ---------------------------------------------------------------------
 
 
@@ -138,6 +144,8 @@ def test_include_trust_metadata_false_adds_nothing():
         _with(screened=None),
         _with(writers=None),
         _with(sources=None),
+        _with(provenance=None),
+        *[_without(field) for field in ("provenance", "screened", "writers", "sources")],
         {**RECORD, "_sys": {"key": "k", "trust": None}},
         {**RECORD, "_sys": {"key": "k", "trust": "trusted"}},
         {**RECORD, "_sys": {"key": "k", "trust": []}},
@@ -178,6 +186,18 @@ def test_files_record_is_always_untrusted_and_joins_its_pages():
         {**FILE_TRUST, "unreliable": None},
         {**FILE_TRUST, "redacted": [{"page": 1, "reason": "x", "boxes": None}]},
         {**FILE_TRUST, "unreliable": [{"page": 1, "reason": "x", "lines": None}]},
+        *[
+            {k: v for k, v in FILE_TRUST.items() if k != field}
+            for field in ("upload", "reasons", "redacted", "unreliable")
+        ],
+        {**FILE_TRUST, "upload": 123},
+        {**FILE_TRUST, "redacted": [{"page": 1, "reason": "x", "boxes": [{"secret": "s"}]}]},
+        {**FILE_TRUST, "redacted": [{"page": 1, "reason": "x", "boxes": [[0.1, "0.2"]]}]},
+        {**FILE_TRUST, "redacted": [{"page": 1, "reason": "x", "boxes": [[True, 0, 1, 1]]}]},
+        {**FILE_TRUST, "redacted": [{"page": 1, "reason": "x", "boxes": [[float("inf")]]}]},
+        {**FILE_TRUST, "unreliable": [{"page": 1, "reason": "x", "lines": ["three"]}]},
+        {**FILE_TRUST, "unreliable": [{"page": 1, "reason": "x", "lines": [True]}]},
+        {**FILE_TRUST, "unreliable": [{"page": 1, "reason": "x", "scope": {}}]},
     ],
 )
 def test_files_record_with_broken_trust_is_untrusted(trust):
@@ -219,12 +239,26 @@ def test_page_list_ignores_bad_entries():
         {"page": "1", "text": "bad"},
         {"page": 1, "text": "a"},
         {"page": 3, "text": None},
+        None,
+        "loose text",
+        ["page", 4],
+        {"page": 5},
         {"page": 1, "text": "a2"},
     ]
     assert _one(record, page_content_field="content").page_content == "a\n\na2\n\nb"
 
 
 # -- options on the retriever and loader ------------------------------------------
+
+
+def test_mapper_refuses_require_without_include():
+    with pytest.raises(ValueError, match="require_trust_metadata"):
+        map_results_to_documents(
+            [PLAIN],
+            page_content_field="body",
+            include_trust_metadata=False,
+            require_trust_metadata=True,
+        )
 
 
 def test_retriever_refuses_require_without_include():

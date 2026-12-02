@@ -9,6 +9,7 @@ the whole record untrusted. A record without trust metadata says nothing about t
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
@@ -58,31 +59,34 @@ def _dotted_field(path: Any) -> str:
     return path.split(".", 1)[0]
 
 
+def _is_str_map(value: Any) -> bool:
+    return isinstance(value, Mapping) and all(isinstance(v, str) for v in value.values())
+
+
 def _record_trust_fields(trust: Any) -> tuple[list[str], bool]:
-    """Tainted fields of a ``_sys.trust`` object, and whether it is recognized."""
+    """Tainted fields of a ``_sys.trust`` object, and whether it is recognized.
+
+    ``provenance``, ``screened``, ``writers`` and ``sources`` are always present in
+    the object FoxNose sends; one that is missing makes it malformed.
+    """
     if not isinstance(trust, Mapping):
         raise _Malformed
-    writers = trust.get("writers")
-    sources = trust.get("sources")
     ok = (
         _is_int(trust.get("version"))
         and isinstance(trust.get("source"), str)
-        and _optional(trust.get("provenance"), lambda v: isinstance(v, str))
-        and _absent_or(trust, "screened", lambda v: isinstance(v, bool))
+        and isinstance(trust.get("provenance"), str)
+        and isinstance(trust.get("screened"), bool)
         and _optional(trust.get("verdict"), lambda v: isinstance(v, str))
         and _optional(trust.get("reasons"), _is_str_list)
         and _optional(trust.get("path_format"), lambda v: isinstance(v, str))
         and _is_str_list(trust.get("tainted_paths"))
-        and _absent_or(trust, "writers", lambda v: isinstance(v, Mapping))
-        and _absent_or(trust, "sources", lambda v: isinstance(v, Mapping))
+        and _is_str_map(trust.get("writers"))
+        and _is_str_map(trust.get("sources"))
     )
     if not ok:
         raise _Malformed
-    for block in (writers or {}, sources or {}):
-        for path, value in block.items():
-            _pointer_field(path)
-            if not isinstance(value, str):
-                raise _Malformed
+    for path in [*trust["writers"], *trust["sources"]]:
+        _pointer_field(path)
     fields = [_pointer_field(p) for p in trust["tainted_paths"]]
     recognized = (
         trust["version"] == 1
@@ -92,30 +96,53 @@ def _record_trust_fields(trust: Any) -> tuple[list[str], bool]:
     return fields, recognized
 
 
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _is_box(value: Any) -> bool:
+    return isinstance(value, list) and all(map(_is_number, value))
+
+
 def _region_ok(value: Any) -> bool:
     return (
         isinstance(value, Mapping)
         and _is_int(value.get("page"))
         and isinstance(value.get("reason"), str)
-        and _absent_or(value, "boxes", lambda b: isinstance(b, list))
-        and _absent_or(value, "lines", lambda lines: isinstance(lines, list))
+        and _absent_or(value, "boxes", lambda b: isinstance(b, list) and all(map(_is_box, b)))
+    )
+
+
+def _flag_ok(value: Any) -> bool:
+    return (
+        _region_ok(value)
+        and _optional(value.get("scope"), lambda v: isinstance(v, str))
+        and _absent_or(
+            value, "lines", lambda lines: isinstance(lines, list) and all(map(_is_int, lines))
+        )
     )
 
 
 def _file_trust_fields(trust: Any) -> tuple[list[str], bool]:
-    """Tainted fields of a files record's ``data.trust``, and whether it is recognized."""
+    """Tainted fields of a files record's ``data.trust``, and whether it is recognized.
+
+    ``upload``, ``reasons``, ``redacted`` and ``unreliable`` are always present in the
+    object FoxNose sends; one that is missing makes it malformed.
+    """
     if not isinstance(trust, Mapping):
         raise _Malformed
     ok = (
         _is_int(trust.get("version"))
         and isinstance(trust.get("source"), str)
+        and "upload" in trust
+        and _optional(trust["upload"], lambda v: isinstance(v, str))
         and isinstance(trust.get("verdict"), str)
         and isinstance(trust.get("processing"), str)
-        and _absent_or(trust, "reasons", _is_str_list)
-        and _absent_or(trust, "redacted", lambda v: isinstance(v, list) and all(map(_region_ok, v)))
-        and _absent_or(
-            trust, "unreliable", lambda v: isinstance(v, list) and all(map(_region_ok, v))
-        )
+        and _is_str_list(trust.get("reasons"))
+        and isinstance(trust.get("redacted"), list)
+        and all(map(_region_ok, trust["redacted"]))
+        and isinstance(trust.get("unreliable"), list)
+        and all(map(_flag_ok, trust["unreliable"]))
         and _is_str_list(trust.get("tainted_paths"))
     )
     if not ok:
