@@ -256,14 +256,24 @@ def file_block(data: Mapping[str, Any]) -> Mapping[str, Any]:
 
 
 def file_block_candidates(data: Mapping[str, Any]) -> list[Mapping[str, Any]]:
-    """Every object of ``data`` that may be the file block: the one the trust
+    """Every object of ``data`` that may be the file block: each one the trust
     object's ``upload`` names and each file block. A files record has one."""
-    found: list[Mapping[str, Any]] = []
-    bound = _bound_block(data)
-    if bound is not None:
-        found.append(bound)
-    found.extend(block for block in _file_blocks(data).values() if block is not bound)
-    return found
+    trust = data.get("trust")
+    upload = trust.get("upload") if isinstance(trust, Mapping) else None
+    blocks = _file_blocks(data)
+    return [
+        value
+        for key, value in data.items()
+        if key in blocks
+        or (
+            key != "trust"
+            and isinstance(upload, str)
+            and upload
+            and isinstance(value, Mapping)
+            and "processing" in value
+            and value.get("uuid") == upload
+        )
+    ]
 
 
 def trust_metadata(

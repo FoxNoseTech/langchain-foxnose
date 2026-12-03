@@ -371,6 +371,8 @@ class FoxNoseFilesLoader(BaseLoader):
         url = _field(download, "url")
         if not isinstance(url, str) or not url:
             raise ValueError("get_file_page returned no url")
+        if _field(download, "kind") != "page":
+            raise ValueError("get_file_page returned a link that is not a page image")
         content_type = _field(download, "content_type", "contentType")
         if content_type is not None and (
             not isinstance(content_type, str) or _media_type(content_type) != "image/png"

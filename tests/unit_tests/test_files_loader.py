@@ -122,7 +122,7 @@ def test_a_file_block_under_the_collections_own_key_is_read():
     assert first["untrusted_fields"] == ["content", "scan"]
 
 
-@pytest.mark.parametrize("first", ["decoy", "file"])
+@pytest.mark.parametrize("first", ["decoy", "file", "bound", "bound-reversed"])
 def test_text_needs_every_possible_block_agent_ready(first):
     # a block the upload names and a storage-only `file` beside it: either may be
     # the record's block, so no text, in either order
@@ -131,7 +131,11 @@ def test_text_needs_every_possible_block_agent_ready(first):
     decoy = {"uuid": block["uuid"], "processing": "agent_ready"}
     stored = {**block, "uuid": "z", "processing": "storage_only"}
     items = [("decoy", decoy), ("file", stored)]
-    if first == "file":
+    if first.startswith("bound"):
+        # two objects the upload names, the storage-only one without tainted_paths
+        stored = {"uuid": block["uuid"], "processing": "storage_only"}
+        items = [("decoy", dict(block)), ("actual", stored)]
+    if first in ("file", "bound-reversed"):
         items.reverse()
     content = record["data"].pop("content")
     record["data"] = {**dict(items), "content": content, **record["data"]}
@@ -241,7 +245,11 @@ def test_link_images_add_url_and_iso_expiry():
 
 def test_link_images_accept_a_mapping_response():
     management = MagicMock()
-    management.get_file_page.return_value = {"url": "https://f/x.png", "expiresAt": "2026-12-01"}
+    management.get_file_page.return_value = {
+        "url": "https://f/x.png",
+        "kind": "page",
+        "expiresAt": "2026-12-01",
+    }
     loader = FoxNoseFilesLoader(
         client=_flux([[RECORD]]),
         collection_path="a",
@@ -363,9 +371,9 @@ def test_a_page_link_that_is_not_png_is_refused(content_type, page_images):
 @pytest.mark.parametrize(
     "download",
     [
-        {"url": "https://f/x.png", "contentType": "image/PNG; charset=binary"},
-        {"url": "https://f/x.png", "content_type": None},
-        {"url": "https://f/x.png"},
+        {"url": "https://f/x.png", "kind": "page", "contentType": "image/PNG; charset=binary"},
+        {"url": "https://f/x.png", "kind": "page", "content_type": None},
+        {"url": "https://f/x.png", "kind": "page"},
     ],
     ids=["camel", "null", "absent"],
 )
@@ -380,7 +388,7 @@ def test_a_png_or_untyped_page_link_is_accepted(download):
         collection_key="k",
     )
     assert loader.load()[0].metadata["page_image_url"] == "https://f/x.png"
-    bad = {"url": download["url"], "contentType": "text/html"}
+    bad = {"url": download["url"], "kind": "page", "contentType": "text/html"}
     management.get_file_page.return_value = bad
     with pytest.raises(ValueError, match="not image/png"):
         FoxNoseFilesLoader(
@@ -390,6 +398,27 @@ def test_a_png_or_untyped_page_link_is_accepted(download):
             management_client=management,
             collection_key="k",
         ).load()
+
+
+@pytest.mark.parametrize("mode", ["link", "data"])
+@pytest.mark.parametrize("kind", ["original", "safe_copy", None, "absent"])
+def test_a_link_that_is_not_a_page_image_is_refused(mode, kind):
+    download = {"url": "https://f/x.png?sig=secret", "content_type": "image/png"}
+    if kind != "absent":
+        download["kind"] = kind
+    management = MagicMock()
+    management.get_file_page.return_value = download
+    loader = FoxNoseFilesLoader(
+        client=_flux([[RECORD]]),
+        collection_path="a",
+        page_images=mode,
+        management_client=management,
+        collection_key="k",
+        http_client=_http(lambda request: pytest.fail("downloaded")),
+    )
+    with pytest.raises(ValueError, match="not a page image") as err:
+        loader.load()
+    assert "secret" not in str(err.value)
 
 
 def test_a_redirect_is_not_followed():

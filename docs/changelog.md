@@ -39,8 +39,9 @@
   chunk that would take it past the limit, before that chunk is kept. A download
   sends none of the HTTP client's headers, cookies or auth and asks for an
   unencoded body; an encoded body (`Content-Encoding` other than `identity`) is
-  refused, and so is a page link whose `content_type` is not `image/png`. A record
-  without a `_sys.key` gets no page image (`ValueError`).
+  refused, and so is a page link whose `kind` is not `page` or whose `content_type`
+  is not `image/png`. A record without a `_sys.key` gets no page image
+  (`ValueError`).
   A storage-only record (its file block is not `agent_ready`, or its trust object
   says `storage_only`, or another object that may be its file block is not
   `agent_ready`) yields no Document, whatever its `content` holds. Malformed
