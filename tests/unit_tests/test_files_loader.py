@@ -377,6 +377,59 @@ async def test_async_load_needs_the_async_clients():
         await loader.aload()
 
 
+CREDENTIALS = {
+    "headers": {"Authorization": "Bearer flux-key", "X-API-Key": "secret-key"},
+    "cookies": {"session": "secret-cookie"},
+    "auth": ("user", "secret-password"),
+}
+
+
+def _no_credentials(request: httpx.Request) -> httpx.Response:
+    sent = {name.lower() for name in request.headers}
+    assert not sent & {"authorization", "x-api-key", "cookie"}, sent
+    assert "secret" not in str(request.headers)
+    return httpx.Response(200, headers={"Content-Type": "image/png"}, content=PNG)
+
+
+def test_a_given_clients_credentials_are_not_sent_with_a_download():
+    loader = _data_loader(_no_credentials)
+    loader.http_client = httpx.Client(transport=httpx.MockTransport(_no_credentials), **CREDENTIALS)
+    assert base64.b64decode(loader.load()[0].metadata["page_image"]) == PNG
+
+
+async def test_a_given_async_clients_credentials_are_not_sent_with_a_download():
+    loader = FoxNoseFilesLoader(
+        async_client=_flux([[RECORD]], is_async=True),
+        collection_path="a",
+        page_images="data",
+        async_management_client=_management(is_async=True),
+        collection_key="k",
+        async_http_client=httpx.AsyncClient(
+            transport=httpx.MockTransport(_no_credentials), **CREDENTIALS
+        ),
+    )
+    docs = [doc async for doc in loader.alazy_load()]
+    assert base64.b64decode(docs[0].metadata["page_image"]) == PNG
+
+
+@pytest.mark.parametrize("sys_block", [{}, {"key": None}, {"key": 7}, {"key": ""}])
+@pytest.mark.parametrize("page_images", ["link", "data"])
+def test_a_record_without_a_key_gets_no_page_image(sys_block, page_images):
+    record = {**RECORD, "_sys": sys_block}
+    management = _management()
+    loader = FoxNoseFilesLoader(
+        client=_flux([[record]]),
+        collection_path="a",
+        page_images=page_images,
+        management_client=management,
+        collection_key="k",
+        http_client=_http(lambda request: httpx.Response(500)),
+    )
+    with pytest.raises(ValueError, match=r"no _sys\.key"):
+        loader.load()
+    management.get_file_page.assert_not_called()
+
+
 def test_an_oversized_content_length_is_refused_before_the_body_is_read():
     read = []
 

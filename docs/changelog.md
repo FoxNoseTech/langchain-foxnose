@@ -11,7 +11,8 @@
   delivered; a files record's `data.trust`), `untrusted_fields` (tainted top-level fields) and `untrusted` (whether
   `page_content` is built from a tainted field). Trust metadata that is malformed,
   lacks a field FoxNose always sends, or is of an unknown version or source (or file
-  verdict or processing), or whose `upload` is not the file block's `uuid`, makes
+  verdict or processing), or whose `upload` is not the `uuid` of a file block in the
+  record, makes
   the whole record untrusted: `untrusted_fields` lists every field of `data`. A files
   record is always untrusted. Set independently of `include_sys_metadata`;
   `include_trust_metadata=False` turns it off.
@@ -32,7 +33,9 @@
   HTTP client's own timeout; an async download stops at 30 seconds in all, and a
   sync one when its headers or a chunk arrive more than 30 seconds after it started.
   A page image larger than 20 MiB is refused: by its `Content-Length`, or by the
-  chunk that would take it past the limit, before that chunk is kept.
+  chunk that would take it past the limit, before that chunk is kept. A download
+  sends none of the HTTP client's headers, cookies or auth, and a record without a
+  `_sys.key` gets no page image (`ValueError`).
   Entries of `content` that are not pages are skipped, and the other pages kept; a
   `content` list with no valid page gives no text.
 - `page_content_field="content"` on a files record joins its page texts.

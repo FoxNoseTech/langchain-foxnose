@@ -83,28 +83,39 @@ def _check_deadline(deadline: float) -> None:
 # timeout.
 
 
+def _png_request(url: str) -> httpx.Request:
+    # Built here and sent with ``auth=None``, not built by the client: the client's
+    # headers, cookies and auth never reach the page-image host.
+    timeout = httpx.Timeout(PAGE_IMAGE_TIMEOUT).as_dict()
+    return httpx.Request("GET", url, extensions={"timeout": timeout})
+
+
 def _stream_png(client: httpx.Client, url: str) -> bytes:
     deadline = time.monotonic() + PAGE_IMAGE_TIMEOUT
-    with client.stream("GET", url, follow_redirects=False, timeout=PAGE_IMAGE_TIMEOUT) as response:
+    response = client.send(_png_request(url), stream=True, auth=None, follow_redirects=False)
+    try:
         _check_png_response(response)
         body = bytearray()
         _check_deadline(deadline)
         for chunk in response.iter_bytes():
             _append(body, chunk)
             _check_deadline(deadline)
+    finally:
+        response.close()
     return bytes(body)
 
 
 async def _astream_png(client: httpx.AsyncClient, url: str) -> bytes:
     deadline = time.monotonic() + PAGE_IMAGE_TIMEOUT
-    async with client.stream(
-        "GET", url, follow_redirects=False, timeout=PAGE_IMAGE_TIMEOUT
-    ) as response:
+    response = await client.send(_png_request(url), stream=True, auth=None, follow_redirects=False)
+    try:
         _check_png_response(response)
         body = bytearray()
         async for chunk in response.aiter_bytes():
             _append(body, chunk)
             _check_deadline(deadline)
+    finally:
+        await response.aclose()
     return bytes(body)
 
 
@@ -131,6 +142,15 @@ async def _adownload_png(client: httpx.AsyncClient, url: str) -> bytes:
     if name is None:
         raise _too_slow()
     raise ValueError(f"page image download failed ({name})")
+
+
+def _record_key(doc: Document) -> str:
+    # A page image is looked up by the record's key; without one there is no
+    # telling which record's image would come back.
+    key = doc.metadata.get("key")
+    if not isinstance(key, str) or not key:
+        raise ValueError("a files record has no _sys.key, so its page image cannot be read")
+    return key
 
 
 class FoxNoseFilesLoader(BaseLoader):
@@ -187,11 +207,13 @@ class FoxNoseFilesLoader(BaseLoader):
             with ``alazy_load``.
         collection_key: The collection's ``key`` in the Management API, for page images.
         http_client: ``httpx.Client`` for ``page_images="data"``; one is made per load
-            by default. Each download waits at most 30 s for a connection, the
-            headers or the next chunk, whatever the client's own timeout, and stops
-            when the headers or a chunk arrive more than 30 s after it started.
+            by default. Its headers, cookies and auth are not sent with a download.
+            Each download waits at most 30 s for a connection, the headers or the next
+            chunk, whatever the client's own timeout, and stops when the headers or a
+            chunk arrive more than 30 s after it started.
         async_http_client: ``httpx.AsyncClient`` for ``page_images="data"``. Each
-            download takes at most 30 s in all.
+            download takes at most 30 s in all. Its headers, cookies and auth are not
+            sent with a download.
     """
 
     def __init__(
@@ -360,9 +382,7 @@ class FoxNoseFilesLoader(BaseLoader):
 
     def _attach_image(self, doc: Document, page: int, http: httpx.Client | None) -> None:
         assert self.management_client is not None
-        download = self.management_client.get_file_page(
-            self.collection_key, doc.metadata["key"], page
-        )
+        download = self.management_client.get_file_page(self.collection_key, _record_key(doc), page)
         url, expires_at = self._image_link(download)
         if self.page_images == "link":
             doc.metadata["page_image_url"] = url
@@ -408,7 +428,7 @@ class FoxNoseFilesLoader(BaseLoader):
     ) -> None:
         assert self.async_management_client is not None
         download = await self.async_management_client.get_file_page(
-            self.collection_key, doc.metadata["key"], page
+            self.collection_key, _record_key(doc), page
         )
         url, expires_at = self._image_link(download)
         if self.page_images == "link":

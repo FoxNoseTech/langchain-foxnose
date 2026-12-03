@@ -151,6 +151,11 @@ def test_include_trust_metadata_false_adds_nothing():
         _with(sources=None),
         _with(provenance=None),
         _with(path_format=None),
+        # a screened revision carries verdict and reasons together
+        _without("verdict"),
+        _without("reasons"),
+        _with(verdict=None),
+        _with(reasons=None),
         *[
             _without(field)
             for field in ("provenance", "screened", "path_format", "writers", "sources")
@@ -204,11 +209,16 @@ def test_full_regions_and_flags_are_read():
     record["data"]["trust"] = {**FILE_TRUST, "redacted": [REGION], "unreliable": [FLAG]}
     doc = _one(record, page_content_field="content")
     assert doc.metadata["untrusted_fields"] == ["content", "file"]
-    record["data"]["trust"] = _flags(scope=None, boxes=[[0, 0.5, 1, 1]])
-    assert _one(record, page_content_field="content").metadata["untrusted_fields"] == [
-        "content",
-        "file",
-    ]
+    for trust in (
+        _flags(scope=None, boxes=[[0, 0.5, 1, 1]]),
+        # a zero-width box and a page-scope flag with a line (core writes both)
+        _flags(scope="page", lines=[0], boxes=[[0.5, 0, 0.5, 1]]),
+    ):
+        record["data"]["trust"] = trust
+        assert _one(record, page_content_field="content").metadata["untrusted_fields"] == [
+            "content",
+            "file",
+        ]
 
 
 @pytest.mark.parametrize(
@@ -249,6 +259,10 @@ def test_full_regions_and_flags_are_read():
         # a verdict or processing this package does not know
         {**FILE_TRUST, "verdict": "trusted"},
         {**FILE_TRUST, "processing": "agent_ready_typo"},
+        # x0 <= x1 and y0 <= y1; scope is line, page or region
+        _regions(boxes=[[0.9, 0.1, 0.1, 0.2]]),
+        _flags(boxes=[[0.1, 0.9, 0.2, 0.1]]),
+        _flags(scope="not-a-scope"),
         # upload is the file block's uuid
         {**FILE_TRUST, "upload": ""},
         {**FILE_TRUST, "upload": "other-upload"},
@@ -306,11 +320,22 @@ def test_unrecognized_trust_lists_only_the_real_data_fields():
     assert doc.metadata["untrusted_fields"] == sorted(record["data"])
 
 
-def test_pipeline_trust_alone_marks_a_files_record():
+def test_pipeline_trust_alone_marks_a_files_record_and_without_its_block_is_malformed():
+    # upload names a file block that is not there: every data field is untrusted
     record = copy.deepcopy(FILE_RECORD)
     del record["data"]["file"]
     doc = _one(record, page_content_field="content")
     assert doc.metadata["untrusted"] is True
+    assert doc.metadata["untrusted_fields"] == sorted(record["data"])
+
+
+@pytest.mark.parametrize("key", ["upload", "verdict", "tainted_paths", "redacted"])
+def test_a_truncated_file_trust_object_with_an_unknown_source_is_read(key):
+    trust = _drop({**FILE_TRUST, "source": "future_source"}, key)
+    for data in ({"trust": trust, "body": "x"}, {**FILE_RECORD["data"], "trust": trust}):
+        doc = _one({"_sys": {"key": "k"}, "data": data}, page_content_field="body")
+        assert doc.metadata["untrusted"] is True
+        assert doc.metadata["untrusted_fields"] == sorted(data)
 
 
 def test_files_record_without_trust_is_untrusted():

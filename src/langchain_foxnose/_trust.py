@@ -18,6 +18,7 @@ RECORD_TRUST_SOURCE = "record_write"
 FILE_TRUST_SOURCE = "end_user_upload"
 FILE_VERDICTS = ("clean", "suspicious")
 FILE_PROCESSING = ("agent_ready", "storage_only")
+FLAG_SCOPES = ("line", "page", "region")
 # The key of a collection's file block unless the collection names it otherwise.
 DEFAULT_FILE_BLOCK_KEY = "file"
 
@@ -83,7 +84,8 @@ def _record_trust_fields(trust: Any) -> tuple[list[str], bool]:
         and _is_str_map(trust.get("writers"))
         and _is_str_map(trust.get("sources"))
     )
-    if not ok:
+    # A screened revision carries verdict and reasons together; one alone is truncated.
+    if not ok or (trust.get("verdict") is None) != (trust.get("reasons") is None):
         raise _Malformed
     for path in [*trust["writers"], *trust["sources"]]:
         _pointer_field(path)
@@ -101,11 +103,13 @@ def _is_number(value: Any) -> bool:
 
 
 def _is_box(value: Any) -> bool:
-    # [x0, y0, x1, y1], each a fraction of the page
+    # [x0, y0, x1, y1], each a fraction of the page, with x0 <= x1 and y0 <= y1
     return (
         isinstance(value, list)
         and len(value) == 4
         and all(_is_number(v) and 0 <= v <= 1 for v in value)
+        and value[0] <= value[2]
+        and value[1] <= value[3]
     )
 
 
@@ -124,7 +128,7 @@ def _flag_ok(value: Any) -> bool:
     return (
         _region_ok(value)
         and "scope" in value
-        and _optional(value["scope"], lambda v: isinstance(v, str))
+        and _optional(value["scope"], lambda v: v in FLAG_SCOPES)
         and isinstance(value.get("lines"), list)
         and all(_is_int(line) and line >= 0 for line in value["lines"])
     )
@@ -163,7 +167,7 @@ def _file_trust_fields(trust: Any) -> tuple[list[str], bool]:
     return fields, recognized
 
 
-_FILE_TRUST_KEYS = ("upload", "verdict", "tainted_paths")
+_FILE_TRUST_KEYS = ("upload", "redacted", "unreliable", "tainted_paths")
 
 
 def _is_file_block(key: str, value: Any) -> bool:
@@ -184,10 +188,10 @@ def _file_blocks(data: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
 
 
 def _is_file_trust_shaped(value: Any) -> bool:
-    # By its source, or by the keys only a file trust object has, so an unknown
-    # source is read (and not recognized) instead of skipped.
+    # By its source, or by any key only a file trust object has, so an unknown
+    # source or a missing key is read (and refused or not recognized) instead of skipped.
     return isinstance(value, Mapping) and (
-        value.get("source") == FILE_TRUST_SOURCE or all(key in value for key in _FILE_TRUST_KEYS)
+        value.get("source") == FILE_TRUST_SOURCE or any(key in value for key in _FILE_TRUST_KEYS)
     )
 
 
@@ -195,7 +199,8 @@ def is_files_record(result: Mapping[str, Any]) -> bool:
     """Whether a Flux result is a record of a files collection.
 
     A files record is known by its ``data.trust`` (source ``end_user_upload``, or
-    the ``upload``, ``verdict`` and ``tainted_paths`` keys), or by its file block:
+    any of the ``upload``, ``redacted``, ``unreliable`` and ``tainted_paths`` keys), or
+    by its file block:
     ``file`` with ``uuid`` and ``processing``, or an object under another key with
     ``uuid``, ``processing`` and ``tainted_paths``.
     """
@@ -269,7 +274,8 @@ def trust_metadata(
         try:
             fields, recognized = _file_trust_fields(file_trust)
             uploads = {str(b.get("uuid") or "") for b in _file_blocks(data).values()}  # type: ignore[arg-type]
-            if uploads and file_trust["upload"] not in uploads:
+            # upload names the file block, which a files record always has
+            if file_trust["upload"] not in uploads:
                 raise _Malformed
             tainted.update(fields)
             whole_record = whole_record or not recognized
