@@ -246,9 +246,10 @@ guardrails mode is `provenance` or `screened` and the Flux API's `trust_delivery
 | `untrusted_fields` | The record's top-level fields that hold untrusted values |
 | `untrusted` | `True` when `page_content` is built from an untrusted field |
 
-Trust metadata that is malformed, or of a version or source this package does not
-know, makes the whole record untrusted. A record without trust metadata gets none of
-these keys; set `require_trust_metadata=True` to treat such records as untrusted.
+Trust metadata that is malformed, or of a version, source, provenance or verdict
+this package does not know, makes the whole record untrusted. A record without trust
+metadata gets none of these keys; set `require_trust_metadata=True` to treat such
+records as untrusted.
 
 The agent tool wraps untrusted Documents so the model can tell them apart:
 

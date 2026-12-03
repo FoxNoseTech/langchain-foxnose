@@ -323,15 +323,78 @@ def test_a_customer_component_with_uuid_and_processing_is_not_a_file_block():
     assert doc.page_content == str(record["data"]["content"])
 
 
-def test_a_file_trust_object_with_an_unknown_source_is_read_not_skipped():
-    # trust-only projection: no file block, a source this package does not know
-    record = {
-        "_sys": {"key": "k"},
-        "data": {"trust": {**FILE_TRUST, "source": "future_source"}, "body": "x"},
-    }
-    doc = _one(record)
+def test_a_file_trust_object_with_an_unknown_source_is_read_with_its_block():
+    # the file block makes it a files record; a source this package does not know
+    record = copy.deepcopy(FILE_RECORD)
+    record["data"]["trust"]["source"] = "future_source"
+    doc = _one(record, page_content_field="content")
     assert doc.metadata["untrusted"] is True
-    assert doc.metadata["untrusted_fields"] == ["body", "trust"]
+    assert doc.metadata["untrusted_fields"] == sorted(record["data"])
+
+
+@pytest.mark.parametrize(
+    "trust",
+    [
+        {"tainted_paths": ["/body"]},
+        {"redacted": True, "unreliable": "sometimes"},
+        {"upload": "u-1", "note": "x"},
+        {**FILE_TRUST, "source": "future_source"},
+    ],
+    ids=str,
+)
+def test_a_customer_trust_field_is_not_file_trust(trust):
+    # without the source end_user_upload or a file block, a field named "trust" is
+    # the customer's own data, whatever keys it has
+    content = [{"page": 1, "text": "a"}]
+    record = {"_sys": {"key": "k"}, "data": {"trust": trust, "content": content}}
+    doc = _one(record, page_content_field="content")
+    assert "untrusted" not in doc.metadata
+    assert doc.page_content == str(content)
+    # a customer component that does not carry upload as its uuid binds nothing
+    record["data"]["asset"] = {"uuid": "c-1", "processing": "x"}
+    assert "untrusted" not in _one(record, page_content_field="content").metadata
+
+
+def test_a_storage_only_block_under_the_collections_own_key_binds_its_upload():
+    # Flux strips tainted_paths from a storage-only block, under any key
+    upload = FILE_TRUST["upload"]
+    block = {"uuid": upload, "processing": "storage_only", "size": 10}
+    trust = {**FILE_TRUST, "processing": "storage_only", "redacted": [], "unreliable": []}
+    trust["tainted_paths"] = ["scan.original_filename"]
+    data = {"scan": block, "trust": trust, "label": "x"}
+    doc = _one({"_sys": {"key": "k"}, "data": data}, page_content_field="label")
+    assert doc.metadata["untrusted_fields"] == ["scan"]
+    assert file_block(data) is block
+    for uuid in ("other", 123, ""):
+        moved = {**data, "scan": {**block, "uuid": uuid}}
+        # data.trust names no block: every field untrusted
+        doc = _one({"_sys": {"key": "k"}, "data": moved}, page_content_field="label")
+        assert doc.metadata["untrusted_fields"] == sorted(moved)
+        # with an unknown source and no block it names, it is not a files record
+        alien = {**moved, "trust": {**trust, "source": "future_source"}}
+        doc = _one({"_sys": {"key": "k"}, "data": alien}, page_content_field="label")
+        assert "untrusted" not in doc.metadata
+    # an unknown source is still read when the block it names is there
+    unknown = {**data, "trust": {**trust, "source": "future_source"}}
+    doc = _one({"_sys": {"key": "k"}, "data": unknown}, page_content_field="label")
+    assert doc.metadata["untrusted_fields"] == ["label", "scan", "trust"]
+    # an object without processing is not a file block, whatever its uuid
+    bare = {"scan": {"uuid": upload}, "trust": FILE_TRUST}
+    doc = _one({"_sys": {"key": "k"}, "data": bare})
+    assert doc.metadata["untrusted_fields"] == ["scan", "trust"]
+    # data.trust does not name itself
+    alone = {"trust": {**FILE_TRUST, "uuid": upload}}
+    doc = _one({"_sys": {"key": "k"}, "data": alone})
+    assert doc.metadata["untrusted_fields"] == ["trust"]
+
+
+@pytest.mark.parametrize("provenance", ["recored", "", "RECORDED"])
+def test_an_unknown_provenance_is_not_recognized(provenance):
+    doc = _one(_with(provenance=provenance), page_content_field="subject")
+    assert doc.metadata["untrusted_fields"] == ["body", "status", "subject"]
+    for known in ("recorded", "unknown"):
+        doc = _one(_with(provenance=known), page_content_field="subject")
+        assert doc.metadata["untrusted_fields"] != ["body", "status", "subject"]
 
 
 def test_unrecognized_trust_lists_only_the_real_data_fields():
@@ -356,11 +419,12 @@ def test_pipeline_trust_alone_marks_a_files_record_and_without_its_block_is_malf
 
 @pytest.mark.parametrize("key", ["upload", "verdict", "tainted_paths", "redacted"])
 def test_a_truncated_file_trust_object_with_an_unknown_source_is_read(key):
+    # the file block makes it a files record, so it is read and refused
     trust = _drop({**FILE_TRUST, "source": "future_source"}, key)
-    for data in ({"trust": trust, "body": "x"}, {**FILE_RECORD["data"], "trust": trust}):
-        doc = _one({"_sys": {"key": "k"}, "data": data}, page_content_field="body")
-        assert doc.metadata["untrusted"] is True
-        assert doc.metadata["untrusted_fields"] == sorted(data)
+    data = {**FILE_RECORD["data"], "trust": trust}
+    doc = _one({"_sys": {"key": "k"}, "data": data}, page_content_field="body")
+    assert doc.metadata["untrusted"] is True
+    assert doc.metadata["untrusted_fields"] == sorted(data)
 
 
 def test_files_record_without_trust_is_untrusted():

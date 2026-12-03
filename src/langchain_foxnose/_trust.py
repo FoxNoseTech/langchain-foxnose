@@ -17,6 +17,7 @@ from typing import Any
 RECORD_TRUST_SOURCE = "record_write"
 FILE_TRUST_SOURCE = "end_user_upload"
 FILE_VERDICTS = ("clean", "suspicious")
+PROVENANCE_STATES = ("recorded", "unknown")
 FILE_PROCESSING = ("agent_ready", "storage_only")
 FLAG_SCOPES = ("line", "page", "region")
 # The key of a collection's file block unless the collection names it otherwise.
@@ -104,6 +105,7 @@ def _record_trust_fields(trust: Any) -> tuple[list[str], bool]:
     recognized = (
         trust["version"] == 1
         and trust["source"] == RECORD_TRUST_SOURCE
+        and trust["provenance"] in PROVENANCE_STATES
         and trust["path_format"] == "json_pointer"
         and trust.get("verdict") in (None, *FILE_VERDICTS)
     )
@@ -179,14 +181,11 @@ def _file_trust_fields(trust: Any) -> tuple[list[str], bool]:
     return fields, recognized
 
 
-_FILE_TRUST_KEYS = ("upload", "redacted", "unreliable", "tainted_paths")
-
-
 def _is_file_block(key: str, value: Any) -> bool:
-    # ``file`` (the default key) with ``uuid`` and ``processing``, which a
-    # storage-only block also has, or one under any key with the ``tainted_paths``
-    # an agent-ready block adds. A customer component elsewhere with only ``uuid``
-    # and ``processing`` is not a file block.
+    # A file block on its own: ``file`` (the default key) with ``uuid`` and
+    # ``processing``, which a storage-only block also has, or one under any key with
+    # the ``tainted_paths`` an agent-ready block adds. A customer component elsewhere
+    # with only ``uuid`` and ``processing`` is not a file block.
     return (
         isinstance(value, Mapping)
         and "uuid" in value
@@ -199,27 +198,43 @@ def _file_blocks(data: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
     return {key: value for key, value in data.items() if _is_file_block(key, value)}
 
 
-def _is_file_trust_shaped(value: Any) -> bool:
-    # By its source, or by any key only a file trust object has, so an unknown
-    # source or a missing key is read (and refused or not recognized) instead of skipped.
-    return isinstance(value, Mapping) and (
-        value.get("source") == FILE_TRUST_SOURCE or any(key in value for key in _FILE_TRUST_KEYS)
-    )
+def _bound_block(data: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    # The object of ``data`` with ``processing`` whose string ``uuid`` is
+    # ``data.trust.upload``: the block the trust object names, under any key (a
+    # storage-only block under the collection's own key has no ``tainted_paths``).
+    trust = data.get("trust")
+    upload = trust.get("upload") if isinstance(trust, Mapping) else None
+    if not isinstance(upload, str) or not upload:
+        return None
+    for key, value in data.items():
+        if (
+            key != "trust"
+            and isinstance(value, Mapping)
+            and "processing" in value
+            and value.get("uuid") == upload
+        ):
+            return value
+    return None
 
 
 def is_files_record(result: Mapping[str, Any]) -> bool:
     """Whether a Flux result is a record of a files collection.
 
-    A files record is known by its ``data.trust`` (source ``end_user_upload``, or
-    any of the ``upload``, ``redacted``, ``unreliable`` and ``tainted_paths`` keys), or
-    by its file block:
-    ``file`` with ``uuid`` and ``processing``, or an object under another key with
-    ``uuid``, ``processing`` and ``tainted_paths``.
+    A files record is known by a ``data.trust`` with source ``end_user_upload``, or
+    by its file block: ``file`` with ``uuid`` and ``processing``, an object under
+    another key with ``uuid``, ``processing`` and ``tainted_paths``, or an object with
+    ``processing`` whose ``uuid`` is ``data.trust.upload``. A customer field named
+    ``trust`` alone does not make one.
     """
     data = result.get("data")
     if not isinstance(data, Mapping):
         return False
-    return _is_file_trust_shaped(data.get("trust")) or bool(_file_blocks(data))
+    trust = data.get("trust")
+    return (
+        (isinstance(trust, Mapping) and trust.get("source") == FILE_TRUST_SOURCE)
+        or bool(_file_blocks(data))
+        or _bound_block(data) is not None
+    )
 
 
 def file_block(data: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -228,12 +243,10 @@ def file_block(data: Mapping[str, Any]) -> Mapping[str, Any]:
     The block whose ``uuid`` is the trust object's ``upload`` wins; then ``file``;
     then the first other file block.
     """
+    bound = _bound_block(data)
+    if bound is not None:
+        return bound
     blocks = _file_blocks(data)
-    trust = data.get("trust")
-    upload = trust.get("upload") if isinstance(trust, Mapping) else None
-    for value in blocks.values():
-        if upload is not None and value.get("uuid") == upload:
-            return value
     if "file" in blocks:
         return blocks["file"]
     return next(iter(blocks.values()), {})
@@ -285,13 +298,8 @@ def trust_metadata(
         raw_trust = file_trust
         try:
             fields, recognized = _file_trust_fields(file_trust)
-            uploads = {
-                b["uuid"]
-                for b in _file_blocks(data).values()  # type: ignore[arg-type]
-                if isinstance(b["uuid"], str) and b["uuid"]
-            }
             # upload names the file block, which a files record always has
-            if file_trust["upload"] not in uploads:
+            if _bound_block(data) is None:  # type: ignore[arg-type]
                 raise _Malformed
             tainted.update(fields)
             whole_record = whole_record or not recognized

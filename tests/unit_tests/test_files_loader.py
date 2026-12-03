@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import copy
+import gzip
 import time
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -256,6 +257,92 @@ def test_data_images_are_downloaded_as_base64():
 def test_data_image_download_failures_raise(response, message):
     with pytest.raises(ValueError, match=message):
         _data_loader(lambda request: response).load()
+
+
+# 64 MiB of zeros gzip to about 64 KiB: decoded, it would pass the limit before a
+# chunk could be counted.
+BOMB = gzip.compress(b"\x00" * (64 * 1024 * 1024))
+
+
+def _bomb(request: httpx.Request) -> httpx.Response:
+    assert request.headers["Accept-Encoding"] == "identity"
+    headers = {"Content-Type": "image/png", "Content-Encoding": "gzip"}
+    return httpx.Response(200, headers=headers, content=BOMB)
+
+
+def test_an_encoded_image_body_is_refused_before_it_is_decoded():
+    with pytest.raises(ValueError, match="encoded body"):
+        _data_loader(_bomb).load()
+
+
+async def test_an_encoded_image_body_is_refused_before_it_is_decoded_async():
+    loader = FoxNoseFilesLoader(
+        async_client=_flux([[RECORD]], is_async=True),
+        collection_path="a",
+        page_images="data",
+        async_management_client=_management(is_async=True),
+        collection_key="k",
+        async_http_client=httpx.AsyncClient(transport=httpx.MockTransport(_bomb)),
+    )
+    with pytest.raises(ValueError, match="encoded body"):
+        [doc async for doc in loader.alazy_load()]
+
+
+def test_an_identity_encoded_image_body_is_read():
+    def handler(request):
+        headers = {"Content-Type": "image/png", "Content-Encoding": "Identity"}
+        return httpx.Response(200, headers=headers, content=PNG)
+
+    docs = _data_loader(handler).load()
+    assert base64.b64decode(docs[0].metadata["page_image"]) == PNG
+
+
+@pytest.mark.parametrize("page_images", ["link", "data"])
+@pytest.mark.parametrize("content_type", ["text/html", "image/jpeg", 5, ""])
+def test_a_page_link_that_is_not_png_is_refused(content_type, page_images):
+    loader = FoxNoseFilesLoader(
+        client=_flux([[RECORD]]),
+        collection_path="a",
+        page_images=page_images,
+        management_client=_management(content_type=content_type),
+        collection_key="k",
+        http_client=_http(lambda request: pytest.fail("downloaded")),
+    )
+    with pytest.raises(ValueError, match="not image/png") as err:
+        loader.load()
+    assert "secret" not in str(err.value)
+
+
+@pytest.mark.parametrize(
+    "download",
+    [
+        {"url": "https://f/x.png", "contentType": "image/PNG; charset=binary"},
+        {"url": "https://f/x.png", "content_type": None},
+        {"url": "https://f/x.png"},
+    ],
+    ids=["camel", "null", "absent"],
+)
+def test_a_png_or_untyped_page_link_is_accepted(download):
+    management = MagicMock()
+    management.get_file_page.return_value = download
+    loader = FoxNoseFilesLoader(
+        client=_flux([[RECORD]]),
+        collection_path="a",
+        page_images="link",
+        management_client=management,
+        collection_key="k",
+    )
+    assert loader.load()[0].metadata["page_image_url"] == "https://f/x.png"
+    bad = {"url": download["url"], "contentType": "text/html"}
+    management.get_file_page.return_value = bad
+    with pytest.raises(ValueError, match="not image/png"):
+        FoxNoseFilesLoader(
+            client=_flux([[RECORD]]),
+            collection_path="a",
+            page_images="link",
+            management_client=management,
+            collection_key="k",
+        ).load()
 
 
 def test_a_redirect_is_not_followed():

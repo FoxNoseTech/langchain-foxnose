@@ -10,8 +10,8 @@
   `FoxNoseLoader` and `map_results_to_documents` add `trust` (the object as
   delivered; a files record's `data.trust`), `untrusted_fields` (tainted top-level fields) and `untrusted` (whether
   `page_content` is built from a tainted field). Trust metadata that is malformed,
-  lacks a field FoxNose always sends, or is of an unknown version or source (or file
-  verdict or processing), whose `verdict`, `reasons`, `screened`, `writers` and
+  lacks a field FoxNose always sends, or is of an unknown version, source,
+  provenance or verdict (or file processing), whose `verdict`, `reasons`, `screened`, `writers` and
   `sources` disagree, or whose `upload` is not the `uuid` of a file block in the
   record, makes
   the whole record untrusted: `untrusted_fields` lists every field of `data`. A files
@@ -25,9 +25,10 @@
   text as data. `mark_untrusted=False` turns this signal off.
   `format_document_for_agent` renders one Document the same way.
 - **`FoxNoseFilesLoader`** for files collections, whatever the collection names its
-  file block (`file` with `uuid` and `processing`, or an object under another key
-  with `uuid`, `processing` and `tainted_paths`; a record is also known as a files
-  record by its file trust object): one Document per page (or per file with `mode="file"`) with the page text, verdict, reasons, and the page's redacted
+  file block (`file` with `uuid` and `processing`, an object under another key
+  with `uuid`, `processing` and `tainted_paths`, or an object with `processing`
+  whose `uuid` is `data.trust.upload`; a record is also known as a files record by
+  a `data.trust` with source `end_user_upload`): one Document per page (or per file with `mode="file"`) with the page text, verdict, reasons, and the page's redacted
   and unreliable regions. `page_images="link"` adds a short-lived link to the
   redacted page image and `page_images="data"` the PNG itself, through a Management
   client. Each network wait of a download times out after 30 seconds, whatever the
@@ -35,8 +36,10 @@
   sync one when its headers or a chunk arrive more than 30 seconds after it started.
   A page image larger than 20 MiB is refused: by its `Content-Length`, or by the
   chunk that would take it past the limit, before that chunk is kept. A download
-  sends none of the HTTP client's headers, cookies or auth, and a record without a
-  `_sys.key` gets no page image (`ValueError`).
+  sends none of the HTTP client's headers, cookies or auth and asks for an
+  unencoded body; an encoded body (`Content-Encoding` other than `identity`) is
+  refused, and so is a page link whose `content_type` is not `image/png`. A record
+  without a `_sys.key` gets no page image (`ValueError`).
   Entries of `content` that are not pages are skipped, and the other pages kept; a
   `content` list with no valid page gives no text.
 - `page_content_field="content"` on a files record joins its page texts.

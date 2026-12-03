@@ -50,6 +50,11 @@ def _check_png_response(response: httpx.Response) -> None:
         raise ValueError(f"page image download failed with HTTP {response.status_code}")
     if _media_type(response.headers.get("Content-Type")) != "image/png":
         raise ValueError("page image download did not return image/png")
+    # Bytes are counted as they arrive: an encoded body would be decoded past the
+    # limit before it could be counted, so only an unencoded one is read.
+    encoding = response.headers.get("Content-Encoding", "").strip().lower()
+    if encoding not in ("", "identity"):
+        raise ValueError("page image download returned an encoded body")
     length = response.headers.get("Content-Length", "")
     if length.isdigit() and int(length) > PAGE_IMAGE_MAX_BYTES:
         raise _too_large()
@@ -87,7 +92,9 @@ def _png_request(url: str) -> httpx.Request:
     # Built here and sent with ``auth=None``, not built by the client: the client's
     # headers, cookies and auth never reach the page-image host.
     timeout = httpx.Timeout(PAGE_IMAGE_TIMEOUT).as_dict()
-    return httpx.Request("GET", url, extensions={"timeout": timeout})
+    return httpx.Request(
+        "GET", url, headers={"Accept-Encoding": "identity"}, extensions={"timeout": timeout}
+    )
 
 
 def _stream_png(client: httpx.Client, url: str) -> bytes:
@@ -339,6 +346,11 @@ class FoxNoseFilesLoader(BaseLoader):
         url = _field(download, "url")
         if not isinstance(url, str) or not url:
             raise ValueError("get_file_page returned no url")
+        content_type = _field(download, "content_type", "contentType")
+        if content_type is not None and (
+            not isinstance(content_type, str) or _media_type(content_type) != "image/png"
+        ):
+            raise ValueError("get_file_page returned a link that is not image/png")
         return url, _iso(_field(download, "expires_at", "expiresAt"))
 
     # -- paging ---------------------------------------------------------------
