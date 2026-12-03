@@ -84,8 +84,19 @@ def _record_trust_fields(trust: Any) -> tuple[list[str], bool]:
         and _is_str_map(trust.get("writers"))
         and _is_str_map(trust.get("sources"))
     )
-    # A screened revision carries verdict and reasons together; one alone is truncated.
-    if not ok or (trust.get("verdict") is None) != (trust.get("reasons") is None):
+    if not ok:
+        raise _Malformed
+    # A screened revision carries verdict and reasons together (absent, never null),
+    # and ``screened`` only with them; one writer per tainted path, a source only
+    # for one.
+    if (
+        ("verdict" in trust and trust["verdict"] is None)
+        or ("reasons" in trust and trust["reasons"] is None)
+        or ("verdict" in trust) != ("reasons" in trust)
+        or (trust["screened"] and "verdict" not in trust)
+        or set(trust["writers"]) != set(trust["tainted_paths"])
+        or not set(trust["sources"]) <= set(trust["tainted_paths"])
+    ):
         raise _Malformed
     for path in [*trust["writers"], *trust["sources"]]:
         _pointer_field(path)
@@ -94,6 +105,7 @@ def _record_trust_fields(trust: Any) -> tuple[list[str], bool]:
         trust["version"] == 1
         and trust["source"] == RECORD_TRUST_SOURCE
         and trust["path_format"] == "json_pointer"
+        and trust.get("verdict") in (None, *FILE_VERDICTS)
     )
     return fields, recognized
 
@@ -273,7 +285,11 @@ def trust_metadata(
         raw_trust = file_trust
         try:
             fields, recognized = _file_trust_fields(file_trust)
-            uploads = {str(b.get("uuid") or "") for b in _file_blocks(data).values()}  # type: ignore[arg-type]
+            uploads = {
+                b["uuid"]
+                for b in _file_blocks(data).values()  # type: ignore[arg-type]
+                if isinstance(b["uuid"], str) and b["uuid"]
+            }
             # upload names the file block, which a files record always has
             if file_trust["upload"] not in uploads:
                 raise _Malformed

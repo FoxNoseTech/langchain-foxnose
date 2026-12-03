@@ -151,7 +151,19 @@ def test_include_trust_metadata_false_adds_nothing():
         _with(sources=None),
         _with(provenance=None),
         _with(path_format=None),
-        # a screened revision carries verdict and reasons together
+        # a screened revision carries verdict and reasons together (never null), and
+        # screened only with them; one writer per tainted path, sources only for one
+        _with(screened=False, verdict=None, reasons=None),
+        {
+            **RECORD,
+            "_sys": {
+                "key": "k",
+                "trust": {k: v for k, v in TRUST.items() if k not in ("verdict", "reasons")},
+            },
+        },
+        _with(writers={}),
+        _with(writers={"/body": "mcp_agent", "/status": "mcp_agent"}),
+        _with(sources={"/status": "s"}),
         _without("verdict"),
         _without("reasons"),
         _with(verdict=None),
@@ -173,7 +185,10 @@ def test_malformed_trust_makes_the_whole_record_untrusted(record):
     assert doc.metadata["trust"] == record["_sys"]["trust"]
 
 
-@pytest.mark.parametrize("changes", [{"version": 2}, {"source": "new"}, {"path_format": "x"}])
+@pytest.mark.parametrize(
+    "changes",
+    [{"version": 2}, {"source": "new"}, {"path_format": "x"}, {"verdict": "trusted"}],
+)
 def test_unrecognized_trust_makes_the_whole_record_untrusted(changes):
     doc = _one(_with(**changes), page_content_field="subject")
     assert doc.metadata["untrusted"] is True
@@ -276,6 +291,15 @@ def test_files_record_with_broken_trust_is_untrusted(trust):
     assert doc.metadata["untrusted_fields"] == sorted(record["data"])
 
 
+@pytest.mark.parametrize("uuid", [123, None, "", ["9b1e"]], ids=str)
+def test_a_file_block_with_a_malformed_uuid_binds_no_upload(uuid):
+    record = copy.deepcopy(FILE_RECORD)
+    record["data"]["file"]["uuid"] = uuid
+    record["data"]["trust"]["upload"] = "" if uuid in (None, "") else str(uuid)
+    doc = _one(record, page_content_field="content")
+    assert doc.metadata["untrusted_fields"] == sorted(record["data"])
+
+
 def test_a_file_block_under_the_collections_own_key_is_a_files_record():
     record = copy.deepcopy(FILE_RECORD)
     record["data"]["scan"] = record["data"].pop("file")
@@ -312,7 +336,8 @@ def test_a_file_trust_object_with_an_unknown_source_is_read_not_skipped():
 
 def test_unrecognized_trust_lists_only_the_real_data_fields():
     # the paths an unrecognized object lists are not read
-    doc = _one(_with(version=2, tainted_paths=["/ghost"]), page_content_field="subject")
+    record = _with(version=2, tainted_paths=["/ghost"], writers={"/ghost": "x"}, sources={})
+    doc = _one(record, page_content_field="subject")
     assert doc.metadata["untrusted_fields"] == ["body", "status", "subject"]
     record = copy.deepcopy(FILE_RECORD)
     record["data"]["trust"] = {**FILE_TRUST, "version": 2, "tainted_paths": ["ghost"]}
@@ -590,7 +615,11 @@ def test_a_files_record_exposes_its_file_trust_object():
     # With guardrails on a files collection both objects arrive; ``trust`` is the
     # file's, and the record's still counts.
     record = copy.deepcopy(FILE_RECORD)
-    record["_sys"]["trust"] = {**TRUST, "tainted_paths": ["/content_flags"], "writers": {}}
+    record["_sys"]["trust"] = {
+        **TRUST,
+        "tainted_paths": ["/content_flags"],
+        "writers": {"/content_flags": "mcp_agent"},
+    }
     record["_sys"]["trust"]["sources"] = {}
     doc = _one(record, page_content_field="content")
     assert doc.metadata["trust"] == FILE_TRUST

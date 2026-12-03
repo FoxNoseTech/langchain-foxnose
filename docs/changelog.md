@@ -11,7 +11,8 @@
   delivered; a files record's `data.trust`), `untrusted_fields` (tainted top-level fields) and `untrusted` (whether
   `page_content` is built from a tainted field). Trust metadata that is malformed,
   lacks a field FoxNose always sends, or is of an unknown version or source (or file
-  verdict or processing), or whose `upload` is not the `uuid` of a file block in the
+  verdict or processing), whose `verdict`, `reasons`, `screened`, `writers` and
+  `sources` disagree, or whose `upload` is not the `uuid` of a file block in the
   record, makes
   the whole record untrusted: `untrusted_fields` lists every field of `data`. A files
   record is always untrusted. Set independently of `include_sys_metadata`;
