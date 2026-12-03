@@ -280,4 +280,4 @@ def test_retriever_from_client_params_accepts_legacy_folder_path(monkeypatch) ->
 def test_version_matches_pyproject() -> None:
     import langchain_foxnose
 
-    assert langchain_foxnose.__version__ == "0.4.0"
+    assert langchain_foxnose.__version__ == "0.5.0"
