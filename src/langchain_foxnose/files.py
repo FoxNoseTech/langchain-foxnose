@@ -288,14 +288,23 @@ class FoxNoseFilesLoader(BaseLoader):
         if not is_files_record(result):
             return []
         data = result["data"]
+        block = file_block(data)
+        raw_trust = data.get("trust")
+        # No page text unless the block is agent_ready, nor when the trust object
+        # says storage_only: a storage-only file has no content to deliver, whatever
+        # the record holds. (Trust that cannot be read leaves the block to decide,
+        # and marks every field untrusted.)
+        if block.get("processing") != "agent_ready" or (
+            isinstance(raw_trust, Mapping) and raw_trust.get("processing") == "storage_only"
+        ):
+            return []
         pages = file_pages(data.get("content"))
         if not pages:
             return []
         sys_raw = result.get("_sys")
         sys_block: Mapping[str, Any] = sys_raw if isinstance(sys_raw, Mapping) else {}
-        block = file_block(data)
         trust = trust_metadata(result, content_fields=None) or {}
-        raw_trust, block_trust = data.get("trust"), block.get("trust")
+        block_trust = block.get("trust")
         raw: Mapping[str, Any] = raw_trust if isinstance(raw_trust, Mapping) else {}
         file_trust: Mapping[str, Any] = block_trust if isinstance(block_trust, Mapping) else {}
         verdict = raw.get("verdict", file_trust.get("verdict"))

@@ -302,7 +302,13 @@ def trust_metadata(
         try:
             fields, recognized = _file_trust_fields(file_trust)
             # upload names the file block, which a files record always has
-            if _bound_block(data) is None:  # type: ignore[arg-type]
+            block = _bound_block(data)  # type: ignore[arg-type]
+            if block is None:
+                raise _Malformed
+            # Flux reports agent_ready exactly when the block is agent_ready
+            if (block["processing"] == "agent_ready") != (
+                file_trust["processing"] == "agent_ready"
+            ):
                 raise _Malformed
             tainted.update(fields)
             whole_record = whole_record or not recognized

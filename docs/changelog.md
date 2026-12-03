@@ -13,7 +13,8 @@
   lacks a field FoxNose always sends, or is of an unknown version, source,
   provenance or verdict (or file processing), whose `verdict`, `reasons`, `screened`, `writers` and
   `sources` disagree, that lists paths with `provenance` `unknown`, or whose `upload` is not the `uuid` of a file block in the
-  record, makes
+  record (or whose `processing` is `agent_ready` when that block's is not, or the
+  reverse), makes
   the whole record untrusted: `untrusted_fields` lists every field of `data`. A files
   record is always untrusted. Set independently of `include_sys_metadata`;
   `include_trust_metadata=False` turns it off.
@@ -40,6 +41,8 @@
   unencoded body; an encoded body (`Content-Encoding` other than `identity`) is
   refused, and so is a page link whose `content_type` is not `image/png`. A record
   without a `_sys.key` gets no page image (`ValueError`).
+  A storage-only record (its file block is not `agent_ready`, or its trust object
+  says `storage_only`) yields no Document, whatever its `content` holds.
   Entries of `content` that are not pages are skipped, and the other pages kept; a
   `content` list with no valid page gives no text.
 - `page_content_field="content"` on a files record joins its page texts.

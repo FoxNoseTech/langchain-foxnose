@@ -148,6 +148,27 @@ def test_storage_only_and_non_files_records_yield_nothing():
     assert loader.load() == []
 
 
+@pytest.mark.parametrize(
+    "block_processing, trust_processing",
+    [
+        ("storage_only", "storage_only"),
+        ("storage_only", "agent_ready"),
+        ("agent_ready", "storage_only"),
+        ("pending", "storage_only"),
+        (None, "agent_ready"),
+    ],
+)
+def test_stray_content_of_a_storage_only_file_yields_nothing(block_processing, trust_processing):
+    # content is never delivered for a storage-only file, even if a response holds it
+    record = copy.deepcopy(RECORD)
+    if block_processing is None:
+        del record["data"]["file"]["processing"]
+    else:
+        record["data"]["file"]["processing"] = block_processing
+    record["data"]["trust"]["processing"] = trust_processing
+    assert FoxNoseFilesLoader(client=_flux([[record]]), collection_path="a").load() == []
+
+
 def test_malformed_trust_still_yields_untrusted_documents():
     record = copy.deepcopy(RECORD)
     record["data"]["trust"] = "broken"

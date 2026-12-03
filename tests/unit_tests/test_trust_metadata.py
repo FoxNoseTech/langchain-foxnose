@@ -388,6 +388,26 @@ def test_a_storage_only_block_under_the_collections_own_key_binds_its_upload():
     assert doc.metadata["untrusted_fields"] == ["trust"]
 
 
+@pytest.mark.parametrize(
+    "block_processing, trust_processing, consistent",
+    [
+        ("agent_ready", "agent_ready", True),
+        ("storage_only", "storage_only", True),
+        ("pending", "storage_only", True),  # Flux: anything else is storage_only
+        ("agent_ready", "storage_only", False),
+        ("storage_only", "agent_ready", False),
+        ("pending", "agent_ready", False),
+    ],
+)
+def test_trust_processing_must_match_the_file_block(block_processing, trust_processing, consistent):
+    record = copy.deepcopy(FILE_RECORD)
+    record["data"]["file"]["processing"] = block_processing
+    record["data"]["trust"]["processing"] = trust_processing
+    doc = _one(record, page_content_field="content")
+    expected = ["content", "file"] if consistent else sorted(record["data"])
+    assert doc.metadata["untrusted_fields"] == expected
+
+
 @pytest.mark.parametrize("provenance", ["recored", "", "RECORDED"])
 def test_an_unknown_provenance_is_not_recognized(provenance):
     doc = _one(_with(provenance=provenance), page_content_field="subject")

@@ -157,6 +157,7 @@ docs = loader.load()
 Page images come from the Management API: pass `page_images="link"` (a short-lived
 link in `page_image_url`) or `page_images="data"` (the PNG, base64, in `page_image`),
 with `management_client` (or `async_management_client`) and `collection_key`. A
-storage-only record has no page text and yields no Document.
+storage-only record (its file block's or its trust object's `processing` is not
+`agent_ready`) yields no Document, even if the response holds page text.
 
 ::: langchain_foxnose.FoxNoseFilesLoader
