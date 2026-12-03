@@ -50,6 +50,9 @@ def _check_png_response(response: httpx.Response) -> None:
         raise ValueError(f"page image download failed with HTTP {response.status_code}")
     if _media_type(response.headers.get("Content-Type")) != "image/png":
         raise ValueError("page image download did not return image/png")
+    length = response.headers.get("Content-Length", "")
+    if length.isdigit() and int(length) > PAGE_IMAGE_MAX_BYTES:
+        raise _too_large()
 
 
 def _too_large() -> ValueError:
@@ -60,9 +63,14 @@ def _too_slow() -> ValueError:
     return ValueError(f"page image download took longer than {PAGE_IMAGE_TIMEOUT:.0f} s")
 
 
-def _check_progress(body: bytearray, deadline: float) -> None:
-    if len(body) > PAGE_IMAGE_MAX_BYTES:
+def _append(body: bytearray, chunk: bytes) -> None:
+    # The limit is checked before a chunk is kept, so the body never grows past it.
+    if len(body) + len(chunk) > PAGE_IMAGE_MAX_BYTES:
         raise _too_large()
+    body.extend(chunk)
+
+
+def _check_deadline(deadline: float) -> None:
     if time.monotonic() > deadline:
         raise _too_slow()
 
@@ -80,10 +88,10 @@ def _stream_png(client: httpx.Client, url: str) -> bytes:
     with client.stream("GET", url, follow_redirects=False, timeout=PAGE_IMAGE_TIMEOUT) as response:
         _check_png_response(response)
         body = bytearray()
-        _check_progress(body, deadline)
+        _check_deadline(deadline)
         for chunk in response.iter_bytes():
-            body.extend(chunk)
-            _check_progress(body, deadline)
+            _append(body, chunk)
+            _check_deadline(deadline)
     return bytes(body)
 
 
@@ -95,8 +103,8 @@ async def _astream_png(client: httpx.AsyncClient, url: str) -> bytes:
         _check_png_response(response)
         body = bytearray()
         async for chunk in response.aiter_bytes():
-            body.extend(chunk)
-            _check_progress(body, deadline)
+            _append(body, chunk)
+            _check_deadline(deadline)
     return bytes(body)
 
 

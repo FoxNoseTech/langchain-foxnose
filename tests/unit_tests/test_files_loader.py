@@ -377,6 +377,33 @@ async def test_async_load_needs_the_async_clients():
         await loader.aload()
 
 
+def test_an_oversized_content_length_is_refused_before_the_body_is_read():
+    read = []
+
+    def body():
+        read.append(1)
+        yield PNG
+
+    def handler(request):
+        headers = {"Content-Type": "image/png", "Content-Length": str(PAGE_IMAGE_MAX_BYTES + 1)}
+        return httpx.Response(200, headers=headers, content=body())
+
+    with pytest.raises(ValueError, match="larger than"):
+        _data_loader(handler).load()
+    assert read == []
+
+
+def test_a_chunk_past_the_limit_is_refused_before_it_is_kept():
+    import langchain_foxnose.files as files
+
+    body = bytearray(PAGE_IMAGE_MAX_BYTES - 1)
+    with pytest.raises(ValueError, match="larger than"):
+        files._append(body, b"\x00" * 64 * 1024 * 1024)
+    assert len(body) == PAGE_IMAGE_MAX_BYTES - 1
+    files._append(body, b"\x00")
+    assert len(body) == PAGE_IMAGE_MAX_BYTES
+
+
 class _Clock:
     """A monotonic clock the test moves by hand."""
 

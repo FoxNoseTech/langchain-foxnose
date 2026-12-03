@@ -242,7 +242,7 @@ guardrails mode is `provenance` or `screened` and the Flux API's `trust_delivery
 
 | Metadata key | Value |
 |---|---|
-| `trust` | The trust object as FoxNose delivers it (`_sys.trust`, or a files record's `data.trust`) |
+| `trust` | The trust object as FoxNose delivers it (`_sys.trust`; a files record's `data.trust`) |
 | `untrusted_fields` | The record's top-level fields that hold untrusted values |
 | `untrusted` | `True` when `page_content` is built from an untrusted field |
 

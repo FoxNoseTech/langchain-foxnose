@@ -8,9 +8,10 @@
   collection's guardrails mode is `provenance` or `screened` and the Flux API's
   `trust_delivery` is `metadata`, or it is a files record), `FoxNoseRetriever`,
   `FoxNoseLoader` and `map_results_to_documents` add `trust` (the object as
-  delivered), `untrusted_fields` (tainted top-level fields) and `untrusted` (whether
+  delivered; a files record's `data.trust`), `untrusted_fields` (tainted top-level fields) and `untrusted` (whether
   `page_content` is built from a tainted field). Trust metadata that is malformed,
-  lacks a field FoxNose always sends, or is of an unknown version or source, makes
+  lacks a field FoxNose always sends, or is of an unknown version or source (or file
+  verdict or processing), or whose `upload` is not the file block's `uuid`, makes
   the whole record untrusted: `untrusted_fields` lists every field of `data`. A files
   record is always untrusted. Set independently of `include_sys_metadata`;
   `include_trust_metadata=False` turns it off.
@@ -22,13 +23,16 @@
   text as data. `mark_untrusted=False` turns this signal off.
   `format_document_for_agent` renders one Document the same way.
 - **`FoxNoseFilesLoader`** for files collections, whatever the collection names its
-  file block (an object with `uuid`, `processing` and `tainted_paths`; a record is
-  also known as a files record by its file trust object): one Document per page (or per file with `mode="file"`) with the page text, verdict, reasons, and the page's redacted
+  file block (`file` with `uuid` and `processing`, or an object under another key
+  with `uuid`, `processing` and `tainted_paths`; a record is also known as a files
+  record by its file trust object): one Document per page (or per file with `mode="file"`) with the page text, verdict, reasons, and the page's redacted
   and unreliable regions. `page_images="link"` adds a short-lived link to the
   redacted page image and `page_images="data"` the PNG itself, through a Management
   client. Each network wait of a download times out after 30 seconds, whatever the
   HTTP client's own timeout; an async download stops at 30 seconds in all, and a
   sync one when its headers or a chunk arrive more than 30 seconds after it started.
+  A page image larger than 20 MiB is refused: by its `Content-Length`, or by the
+  chunk that would take it past the limit, before that chunk is kept.
   Entries of `content` that are not pages are skipped, and the other pages kept; a
   `content` list with no valid page gives no text.
 - `page_content_field="content"` on a files record joins its page texts.

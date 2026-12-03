@@ -150,7 +150,11 @@ def test_include_trust_metadata_false_adds_nothing():
         _with(writers=None),
         _with(sources=None),
         _with(provenance=None),
-        *[_without(field) for field in ("provenance", "screened", "writers", "sources")],
+        _with(path_format=None),
+        *[
+            _without(field)
+            for field in ("provenance", "screened", "path_format", "writers", "sources")
+        ],
         {**RECORD, "_sys": {"key": "k", "trust": None}},
         {**RECORD, "_sys": {"key": "k", "trust": "trusted"}},
         {**RECORD, "_sys": {"key": "k", "trust": []}},
@@ -232,6 +236,22 @@ def test_full_regions_and_flags_are_read():
         _flags(lines=["three"]),
         _flags(lines=[True]),
         _flags(scope={}),
+        # a box is [x0, y0, x1, y1], each a fraction of the page
+        _regions(boxes=[[]]),
+        _regions(boxes=[[0, 1, 0.5]]),
+        _regions(boxes=[[0, 0, 1, 1, 1]]),
+        _regions(boxes=[[0, 0, 1, 1.01]]),
+        _flags(boxes=[[-0.1, 0, 1, 1]]),
+        # pages count from 1, lines from 0
+        _regions(page=0),
+        _flags(page=-1),
+        _flags(lines=[-1]),
+        # a verdict or processing this package does not know
+        {**FILE_TRUST, "verdict": "trusted"},
+        {**FILE_TRUST, "processing": "agent_ready_typo"},
+        # upload is the file block's uuid
+        {**FILE_TRUST, "upload": ""},
+        {**FILE_TRUST, "upload": "other-upload"},
     ],
 )
 def test_files_record_with_broken_trust_is_untrusted(trust):
@@ -541,12 +561,35 @@ def test_a_missing_path_format_makes_the_whole_record_untrusted():
     assert doc.metadata["untrusted_fields"] == ["body", "status", "subject"]
 
 
-def test_null_record_trust_on_a_files_record_keeps_null_as_trust():
+def test_a_files_record_exposes_its_file_trust_object():
+    # With guardrails on a files collection both objects arrive; ``trust`` is the
+    # file's, and the record's still counts.
     record = copy.deepcopy(FILE_RECORD)
+    record["_sys"]["trust"] = {**TRUST, "tainted_paths": ["/content_flags"], "writers": {}}
+    record["_sys"]["trust"]["sources"] = {}
+    doc = _one(record, page_content_field="content")
+    assert doc.metadata["trust"] == FILE_TRUST
+    assert doc.metadata["untrusted_fields"] == ["content", "content_flags", "file"]
     record["_sys"]["trust"] = None
     doc = _one(record, page_content_field="content")
-    assert doc.metadata["trust"] is None
+    assert doc.metadata["trust"] == FILE_TRUST
     assert doc.metadata["untrusted"] is True
+    assert doc.metadata["untrusted_fields"] == sorted(record["data"])
+
+
+@pytest.mark.parametrize("trust", ["absent", None, "trusted"])
+def test_a_storage_only_file_block_without_its_trust_is_untrusted(trust):
+    # A storage-only block has no tainted_paths; under ``file`` it is still a file
+    # block, so a missing or unreadable data.trust fails closed.
+    data: dict[str, Any] = {
+        "file": {"uuid": "z", "processing": "storage_only", "original_filename": "x.pdf"},
+        "label": "x",
+    }
+    if trust != "absent":
+        data["trust"] = trust
+    doc = _one({"_sys": {"key": "k"}, "data": data}, page_content_mapper=lambda r: "x")
+    assert doc.metadata["untrusted"] is True
+    assert doc.metadata["untrusted_fields"] == sorted(data)
 
 
 def test_a_page_shaped_list_outside_a_files_record_is_not_joined():
