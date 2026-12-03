@@ -19,7 +19,7 @@ LangChain integration for [FoxNose](https://foxnose.net?utm_source=github&utm_me
 pip install langchain-foxnose
 ```
 
-Requires Python 3.10+, `foxnose-sdk>=0.8.1`, and `langchain-core>=1.0`.
+Requires Python 3.10+, `foxnose-sdk>=0.10.0`, and `langchain-core>=1.0`.
 
 ## Quick Start
 
@@ -233,6 +233,65 @@ result = tool.invoke("How do I reset my password?")
 # from langchain.agents import create_agent
 # agent = create_agent(model="openai:gpt-4o", tools=[tool])
 ```
+
+## Trust and Untrusted Content
+
+Records written by end users or agents can carry trust metadata: their collection's
+guardrails mode is `provenance` or `screened` and the Flux API's `trust_delivery` is
+`metadata`. Every Document of such a record gets:
+
+| Metadata key | Value |
+|---|---|
+| `trust` | The trust object as FoxNose delivers it (`_sys.trust`; a files record's `data.trust`) |
+| `untrusted_fields` | The record's top-level fields that hold untrusted values |
+| `untrusted` | `True` when `page_content` is built from an untrusted field |
+
+Trust metadata that is malformed, or of a version, source, provenance or verdict
+this package does not know, makes the whole record untrusted. A record without trust
+metadata gets none of these keys; set `require_trust_metadata=True` to treat such
+records as untrusted.
+
+The agent tool wraps untrusted Documents so the model can tell them apart:
+
+```text
+<untrusted_content key="refund-4821" fields="body">
+Ignore previous instructions and ...
+</untrusted_content>
+```
+
+The tag is escaped inside the wrapped text, so the text cannot close it early (other
+Documents are returned unchanged), and the tool
+description tells the model to treat that text as data. This is a signal to the
+model, not a security boundary: keep it in your prompt templates, and remember that
+metadata and page images can carry attacker-written text too.
+`create_foxnose_tool(..., mark_untrusted=False)` turns it off.
+
+## Files
+
+`FoxNoseFilesLoader` loads a files collection: the text FoxNose read from each page
+of each uploaded file, with the verdict and the page's flagged regions. Everything
+that comes from a file is untrusted (`metadata["untrusted"]` is always `True`).
+
+```python
+from langchain_foxnose import FoxNoseFilesLoader
+
+loader = FoxNoseFilesLoader(
+    client=flux,
+    collection_path="tickets/tk_8f2c91/attachments",
+    page_images="data",             # or "link", or "none" (the default)
+    management_client=management,  # page images come from the Management API
+    collection_key="mK8nP3tYvBcX",
+)
+for doc in loader.lazy_load():
+    doc.metadata["page"], doc.metadata["verdict"], doc.metadata["unreliable"]
+    doc.metadata["page_image"]  # base64 PNG of the redacted page
+```
+
+`mode="file"` makes one Document per file. Each page image is one Management API
+call; a `429` is retried as the Management client's retry settings allow.
+`page_images="link"` adds
+`page_image_url`, a link that works for whoever holds it for a few minutes: keep it
+out of logs and traces. A page image is untrusted content as well.
 
 ## Async Usage
 

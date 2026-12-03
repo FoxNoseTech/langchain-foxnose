@@ -76,6 +76,10 @@ class FoxNoseLoader(BaseLoader):
         metadata_fields: Whitelist of ``data`` fields to include in metadata.
         exclude_metadata_fields: Blacklist of ``data`` fields to exclude from metadata.
         include_sys_metadata: Whether to include ``_sys`` fields in metadata.
+        include_trust_metadata: Whether to add ``trust``, ``untrusted`` and
+            ``untrusted_fields`` to the metadata of a record that carries trust
+            metadata. Independent of ``include_sys_metadata``.
+        require_trust_metadata: Treat a record without trust metadata as untrusted.
         params: Query parameters forwarded to ``list_resources``.
         truncate_text: Cap the length of every ``text``-typed field in the
             response, in characters. Sent as the ``truncate_text`` query
@@ -98,10 +102,14 @@ class FoxNoseLoader(BaseLoader):
         metadata_fields: list[str] | None = None,
         exclude_metadata_fields: list[str] | None = None,
         include_sys_metadata: bool = True,
+        include_trust_metadata: bool = True,
+        require_trust_metadata: bool = False,
         params: dict[str, Any] | None = None,
         truncate_text: int | None = None,
         batch_size: int = 100,
     ) -> None:
+        if require_trust_metadata and not include_trust_metadata:
+            raise ValueError("'require_trust_metadata=True' needs 'include_trust_metadata=True'.")
         # --- folder_path → collection_path migration (FOX-M0-01) ---
         if folder_path is not None and collection_path is not None:
             raise ValueError("Pass either folder_path (deprecated) or collection_path, not both.")
@@ -171,6 +179,8 @@ class FoxNoseLoader(BaseLoader):
         self.metadata_fields = metadata_fields
         self.exclude_metadata_fields = exclude_metadata_fields
         self.include_sys_metadata = include_sys_metadata
+        self.include_trust_metadata = include_trust_metadata
+        self.require_trust_metadata = require_trust_metadata
         self.params: dict[str, Any] = params if params is not None else {}
         self.batch_size = batch_size
         self.truncate_text = truncate_text
@@ -251,6 +261,8 @@ class FoxNoseLoader(BaseLoader):
             metadata_fields=self.metadata_fields,
             exclude_metadata_fields=self.exclude_metadata_fields,
             include_sys_metadata=self.include_sys_metadata,
+            include_trust_metadata=self.include_trust_metadata,
+            require_trust_metadata=self.require_trust_metadata,
         )
 
     def _build_request_params(self, cursor: str | None) -> dict[str, Any]:

@@ -1,5 +1,63 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Trust metadata on Documents.** When a record carries trust metadata (its
+  collection's guardrails mode is `provenance` or `screened` and the Flux API's
+  `trust_delivery` is `metadata`, or it is a files record), `FoxNoseRetriever`,
+  `FoxNoseLoader` and `map_results_to_documents` add `trust` (the object as
+  delivered; a files record's `data.trust`), `untrusted_fields` (tainted top-level fields) and `untrusted` (whether
+  `page_content` is built from a tainted field). Trust metadata that is malformed,
+  lacks a field FoxNose always sends, or is of an unknown version, source,
+  provenance or verdict (or file processing), whose `verdict`, `reasons`, `screened`, `writers` and
+  `sources` disagree, that lists paths with `provenance` `unknown`, or whose `upload` is not the `uuid` of a file block in the
+  record (or whose `processing` is `agent_ready` when that block's is not, or the
+  reverse), makes
+  the whole record untrusted: `untrusted_fields` lists every field of `data`. A files
+  record is always untrusted. Set independently of `include_sys_metadata`;
+  `include_trust_metadata=False` turns it off.
+- `require_trust_metadata=True` on the retriever and loader treats a record without
+  trust metadata as untrusted.
+- **Untrusted marking in the agent tool.** `create_foxnose_tool` wraps each untrusted
+  Document in `<untrusted_content key="..." fields="...">`, escapes that tag inside
+  the wrapped text (other Documents are returned unchanged), and adds one sentence to the description telling the model to treat the
+  text as data. `mark_untrusted=False` turns this signal off.
+  `format_document_for_agent` renders one Document the same way.
+- **`FoxNoseFilesLoader`** for files collections, whatever the collection names its
+  file block (`file` with `processing`, whatever its `uuid`, an object under another key
+  with `uuid`, `processing` and `tainted_paths`, or an object with `processing`
+  whose `uuid` is `data.trust.upload`; a record is also known as a files record by
+  a `data.trust` with source `end_user_upload`): one Document per page (or per file with `mode="file"`) with the page text, verdict, reasons, and the page's redacted
+  and unreliable regions. `page_images="link"` adds a short-lived link to the
+  redacted page image and `page_images="data"` the PNG itself, through a Management
+  client. Each network wait of a download times out after 30 seconds, whatever the
+  HTTP client's own timeout; an async download stops at 30 seconds in all, and a
+  sync one when its headers or a chunk arrive more than 30 seconds after it started.
+  A page image larger than 20 MiB is refused: by its `Content-Length`, or by the
+  chunk that would take it past the limit, before that chunk is kept. A download
+  sends none of the HTTP client's headers, cookies or auth and asks for an
+  unencoded body; an encoded body (`Content-Encoding` other than `identity`) is
+  refused, and so is a page link whose `kind` is not `page` or whose `content_type`
+  is not `image/png`. A record without a `_sys.key` gets no page image
+  (`ValueError`).
+  A storage-only record (its file block is not `agent_ready`, or its trust object
+  says `storage_only`, or another object that may be its file block is not
+  `agent_ready`) yields no Document, whatever its `content` holds. Malformed
+  `redacted` or `unreliable` regions are dropped.
+  Entries of `content` that are not pages are skipped, and the other pages kept; a
+  `content` list with no valid page gives no text.
+- `page_content_field="content"` on a files record joins its page texts.
+
+### Changed
+
+- Require `foxnose-sdk>=0.10.0`, for `get_file_page` (page images in
+  `FoxNoseFilesLoader`).
+- `create_foxnose_tool` appends one sentence about `<untrusted_content>` to the tool
+  description unless `mark_untrusted=False`.
+- `httpx` is a direct dependency.
+
 ## 0.4.0 (2026-09-09)
 
 ### Changed

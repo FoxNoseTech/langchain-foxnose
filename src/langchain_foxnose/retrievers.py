@@ -101,6 +101,16 @@ class FoxNoseRetriever(BaseRetriever):
     """Whether to include ``_sys`` fields (key, folder, created_at, updated_at)
     in document metadata."""
 
+    include_trust_metadata: bool = True
+    """Whether to add ``trust``, ``untrusted`` and ``untrusted_fields`` to the metadata
+    of a record that carries trust metadata (guardrails in ``provenance`` or
+    ``screened`` mode and the Flux API's ``trust_delivery`` at ``metadata``, or a
+    files record). Independent of ``include_sys_metadata``."""
+
+    require_trust_metadata: bool = False
+    """Treat a record without trust metadata as untrusted. Use it when the
+    collection's guardrails or the API's ``trust_delivery`` may be off."""
+
     # --- Search configuration ---
     search_mode: str = "hybrid"
     """Search mode: ``"text"``, ``"vector"``, ``"hybrid"``, or ``"vector_boosted"``."""
@@ -227,6 +237,9 @@ class FoxNoseRetriever(BaseRetriever):
 
     @model_validator(mode="after")
     def _validate_config(self) -> FoxNoseRetriever:
+        if self.require_trust_metadata and not self.include_trust_metadata:
+            raise ValueError("'require_trust_metadata=True' needs 'include_trust_metadata=True'.")
+
         # At least one client
         if self.client is None and self.async_client is None:
             raise ValueError(
@@ -714,6 +727,8 @@ class FoxNoseRetriever(BaseRetriever):
             metadata_fields=self.metadata_fields,
             exclude_metadata_fields=self.exclude_metadata_fields,
             include_sys_metadata=self.include_sys_metadata,
+            include_trust_metadata=self.include_trust_metadata,
+            require_trust_metadata=self.require_trust_metadata,
         )
 
     def _get_relevant_documents(

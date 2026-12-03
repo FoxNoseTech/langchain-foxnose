@@ -5,11 +5,13 @@ from langchain_foxnose import __all__
 
 EXPECTED_ALL = [
     "FoxNoseBatchWriteError",
+    "FoxNoseFilesLoader",
     "FoxNoseLoader",
     "FoxNoseRetriever",
     "FoxNoseWriter",
     "__version__",
     "create_foxnose_tool",
+    "format_document_for_agent",
 ]
 
 
