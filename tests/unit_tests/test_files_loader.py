@@ -111,7 +111,7 @@ def test_a_file_block_under_the_collections_own_key_is_read():
     # another block with a file block's keys is not the upload's block
     record["data"]["avatar"] = {
         "uuid": "other",
-        "processing": "x",
+        "processing": "agent_ready",
         "tainted_paths": [],
         "name": "Avatar",
     }
@@ -120,6 +120,32 @@ def test_a_file_block_under_the_collections_own_key_is_read():
     first = docs[0].metadata
     assert first["name"] == "March invoice" and first["page_count"] == 2
     assert first["untrusted_fields"] == ["content", "scan"]
+
+
+@pytest.mark.parametrize("first", ["decoy", "file"])
+def test_text_needs_every_possible_block_agent_ready(first):
+    # a block the upload names and a storage-only `file` beside it: either may be
+    # the record's block, so no text, in either order
+    record = copy.deepcopy(RECORD)
+    block = record["data"].pop("file")
+    decoy = {"uuid": block["uuid"], "processing": "agent_ready"}
+    stored = {**block, "uuid": "z", "processing": "storage_only"}
+    items = [("decoy", decoy), ("file", stored)]
+    if first == "file":
+        items.reverse()
+    content = record["data"].pop("content")
+    record["data"] = {**dict(items), "content": content, **record["data"]}
+    assert FoxNoseFilesLoader(client=_flux([[record]]), collection_path="a").load() == []
+
+
+@pytest.mark.parametrize("key", ["redacted", "unreliable"])
+@pytest.mark.parametrize("value", [1, "x", {"page": 1}, None])
+def test_malformed_regions_yield_untrusted_documents(key, value):
+    record = copy.deepcopy(RECORD)
+    record["data"]["trust"] = {**FILE_TRUST, key: value}
+    docs = FoxNoseFilesLoader(client=_flux([[record]]), collection_path="a").load()
+    assert [d.page_content for d in docs] == ["# Invoice", "Total 40"]
+    assert all(d.metadata["untrusted"] for d in docs)
 
 
 def test_file_mode_joins_pages():

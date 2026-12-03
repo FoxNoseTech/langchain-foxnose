@@ -158,6 +158,8 @@ Page images come from the Management API: pass `page_images="link"` (a short-liv
 link in `page_image_url`) or `page_images="data"` (the PNG, base64, in `page_image`),
 with `management_client` (or `async_management_client`) and `collection_key`. A
 storage-only record (its file block's or its trust object's `processing` is not
-`agent_ready`) yields no Document, even if the response holds page text.
+`agent_ready`) yields no Document, even if the response holds page text, and so
+does a record with another object that may be its file block and is not
+`agent_ready`.
 
 ::: langchain_foxnose.FoxNoseFilesLoader

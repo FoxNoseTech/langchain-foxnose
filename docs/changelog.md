@@ -42,7 +42,9 @@
   refused, and so is a page link whose `content_type` is not `image/png`. A record
   without a `_sys.key` gets no page image (`ValueError`).
   A storage-only record (its file block is not `agent_ready`, or its trust object
-  says `storage_only`) yields no Document, whatever its `content` holds.
+  says `storage_only`, or another object that may be its file block is not
+  `agent_ready`) yields no Document, whatever its `content` holds. Malformed
+  `redacted` or `unreliable` regions are dropped.
   Entries of `content` that are not pages are skipped, and the other pages kept; a
   `content` list with no valid page gives no text.
 - `page_content_field="content"` on a files record joins its page texts.

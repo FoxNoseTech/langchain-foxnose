@@ -14,7 +14,12 @@ from langchain_core.document_loaders import BaseLoader
 from langchain_core.documents import Document
 
 from langchain_foxnose._document_mapper import file_pages
-from langchain_foxnose._trust import file_block, is_files_record, trust_metadata
+from langchain_foxnose._trust import (
+    file_block,
+    file_block_candidates,
+    is_files_record,
+    trust_metadata,
+)
 from langchain_foxnose.loaders import _extract_cursor
 
 PAGE_IMAGE_MAX_BYTES = 20 * 1024 * 1024
@@ -31,6 +36,13 @@ def _field(value: Any, *names: str) -> Any:
         elif hasattr(value, name):
             return getattr(value, name)
     return None
+
+
+def _regions(value: Any) -> list[Mapping[str, Any]]:
+    # The regions of a list; anything else (a malformed value) has none.
+    if not isinstance(value, list):
+        return []
+    return [region for region in value if isinstance(region, Mapping)]
 
 
 def _iso(value: Any) -> str | None:
@@ -292,10 +304,14 @@ class FoxNoseFilesLoader(BaseLoader):
         raw_trust = data.get("trust")
         # No page text unless the block is agent_ready, nor when the trust object
         # says storage_only: a storage-only file has no content to deliver, whatever
-        # the record holds. (Trust that cannot be read leaves the block to decide,
-        # and marks every field untrusted.)
-        if block.get("processing") != "agent_ready" or (
-            isinstance(raw_trust, Mapping) and raw_trust.get("processing") == "storage_only"
+        # the record holds. A record with more than one object that may be its block
+        # delivers text only when each of them is agent_ready. (Trust that cannot be
+        # read leaves the blocks to decide, and marks every field untrusted.)
+        candidates = file_block_candidates(data)
+        if (
+            not candidates
+            or any(c.get("processing") != "agent_ready" for c in candidates)
+            or (isinstance(raw_trust, Mapping) and raw_trust.get("processing") == "storage_only")
         ):
             return []
         pages = file_pages(data.get("content"))
@@ -313,8 +329,8 @@ class FoxNoseFilesLoader(BaseLoader):
             reasons = file_trust.get("reasons")
         if reasons is None:
             reasons = []
-        redacted = [r for r in raw.get("redacted", []) or [] if isinstance(r, Mapping)]
-        unreliable = [r for r in raw.get("unreliable", []) or [] if isinstance(r, Mapping)]
+        redacted = _regions(raw.get("redacted"))
+        unreliable = _regions(raw.get("unreliable"))
 
         base: dict[str, Any] = {
             "key": sys_block.get("key"),

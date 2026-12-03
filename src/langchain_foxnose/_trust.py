@@ -255,6 +255,17 @@ def file_block(data: Mapping[str, Any]) -> Mapping[str, Any]:
     return next(iter(blocks.values()), {})
 
 
+def file_block_candidates(data: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """Every object of ``data`` that may be the file block: the one the trust
+    object's ``upload`` names and each file block. A files record has one."""
+    found: list[Mapping[str, Any]] = []
+    bound = _bound_block(data)
+    if bound is not None:
+        found.append(bound)
+    found.extend(block for block in _file_blocks(data).values() if block is not bound)
+    return found
+
+
 def trust_metadata(
     result: Mapping[str, Any],
     *,
