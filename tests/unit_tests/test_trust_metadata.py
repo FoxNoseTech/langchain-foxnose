@@ -392,9 +392,28 @@ def test_a_storage_only_block_under_the_collections_own_key_binds_its_upload():
 def test_an_unknown_provenance_is_not_recognized(provenance):
     doc = _one(_with(provenance=provenance), page_content_field="subject")
     assert doc.metadata["untrusted_fields"] == ["body", "status", "subject"]
-    for known in ("recorded", "unknown"):
-        doc = _one(_with(provenance=known), page_content_field="subject")
-        assert doc.metadata["untrusted_fields"] != ["body", "status", "subject"]
+    doc = _one(_with(provenance="recorded"), page_content_field="subject")
+    assert doc.metadata["untrusted_fields"] == ["body"]
+    empty = _with(provenance="unknown", tainted_paths=[], writers={}, sources={})
+    doc = _one(empty, page_content_field="subject")
+    assert doc.metadata["untrusted_fields"] == []
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {},  # the fixture's tainted path, writer and source
+        {"writers": {}, "sources": {}},
+        {"tainted_paths": [], "sources": {}},
+        {"tainted_paths": [], "writers": {}, "sources": {"/body": "x"}},
+    ],
+    ids=str,
+)
+def test_unknown_provenance_with_paths_is_malformed(changes):
+    # core lists no paths, writers or sources when the writers were not recorded
+    doc = _one(_with(provenance="unknown", **changes), page_content_field="subject")
+    assert doc.metadata["untrusted"] is True
+    assert doc.metadata["untrusted_fields"] == ["body", "status", "subject"]
 
 
 def test_unrecognized_trust_lists_only_the_real_data_fields():
@@ -696,18 +715,35 @@ def test_a_files_record_exposes_its_file_trust_object():
 
 
 @pytest.mark.parametrize("trust", ["absent", None, "trusted"])
-def test_a_storage_only_file_block_without_its_trust_is_untrusted(trust):
+@pytest.mark.parametrize("uuid", ["z", None, 123, "", "absent"], ids=str)
+def test_a_storage_only_file_block_without_its_trust_is_untrusted(trust, uuid):
     # A storage-only block has no tainted_paths; under ``file`` it is still a file
-    # block, so a missing or unreadable data.trust fails closed.
-    data: dict[str, Any] = {
-        "file": {"uuid": "z", "processing": "storage_only", "original_filename": "x.pdf"},
-        "label": "x",
-    }
+    # block, whatever its uuid, so a missing or unreadable data.trust (or uuid)
+    # fails closed.
+    block: dict[str, Any] = {"processing": "storage_only", "original_filename": "x.pdf"}
+    if uuid != "absent":
+        block["uuid"] = uuid
+    data: dict[str, Any] = {"file": block, "label": "x"}
     if trust != "absent":
         data["trust"] = trust
     doc = _one({"_sys": {"key": "k"}, "data": data}, page_content_mapper=lambda r: "x")
     assert doc.metadata["untrusted"] is True
     assert doc.metadata["untrusted_fields"] == sorted(data)
+    # another key still needs uuid, processing and tainted_paths
+    other = {"asset": block, "label": "x"}
+    doc = _one({"_sys": {"key": "k"}, "data": other}, page_content_mapper=lambda r: "x")
+    assert "untrusted" not in doc.metadata
+
+
+@pytest.mark.parametrize("uuid", [None, 123, "", "absent"], ids=str)
+def test_a_default_file_block_without_a_usable_uuid_leaves_upload_unbound(uuid):
+    record = copy.deepcopy(FILE_RECORD)
+    if uuid == "absent":
+        del record["data"]["file"]["uuid"]
+    else:
+        record["data"]["file"]["uuid"] = uuid
+    doc = _one(record, page_content_field="content")
+    assert doc.metadata["untrusted_fields"] == sorted(record["data"])
 
 
 def test_a_page_shaped_list_outside_a_files_record_is_not_joined():

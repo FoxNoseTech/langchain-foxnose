@@ -12,7 +12,7 @@
   `page_content` is built from a tainted field). Trust metadata that is malformed,
   lacks a field FoxNose always sends, or is of an unknown version, source,
   provenance or verdict (or file processing), whose `verdict`, `reasons`, `screened`, `writers` and
-  `sources` disagree, or whose `upload` is not the `uuid` of a file block in the
+  `sources` disagree, that lists paths with `provenance` `unknown`, or whose `upload` is not the `uuid` of a file block in the
   record, makes
   the whole record untrusted: `untrusted_fields` lists every field of `data`. A files
   record is always untrusted. Set independently of `include_sys_metadata`;
@@ -25,7 +25,7 @@
   text as data. `mark_untrusted=False` turns this signal off.
   `format_document_for_agent` renders one Document the same way.
 - **`FoxNoseFilesLoader`** for files collections, whatever the collection names its
-  file block (`file` with `uuid` and `processing`, an object under another key
+  file block (`file` with `processing`, whatever its `uuid`, an object under another key
   with `uuid`, `processing` and `tainted_paths`, or an object with `processing`
   whose `uuid` is `data.trust.upload`; a record is also known as a files record by
   a `data.trust` with source `end_user_upload`): one Document per page (or per file with `mode="file"`) with the page text, verdict, reasons, and the page's redacted

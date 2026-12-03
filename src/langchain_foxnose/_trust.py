@@ -97,6 +97,9 @@ def _record_trust_fields(trust: Any) -> tuple[list[str], bool]:
         or (trust["screened"] and "verdict" not in trust)
         or set(trust["writers"]) != set(trust["tainted_paths"])
         or not set(trust["sources"]) <= set(trust["tainted_paths"])
+        # writers not recorded: no path is known to be tainted (nor, so, a writer
+        # or source)
+        or (trust["provenance"] == "unknown" and trust["tainted_paths"])
     ):
         raise _Malformed
     for path in [*trust["writers"], *trust["sources"]]:
@@ -182,15 +185,15 @@ def _file_trust_fields(trust: Any) -> tuple[list[str], bool]:
 
 
 def _is_file_block(key: str, value: Any) -> bool:
-    # A file block on its own: ``file`` (the default key) with ``uuid`` and
-    # ``processing``, which a storage-only block also has, or one under any key with
-    # the ``tainted_paths`` an agent-ready block adds. A customer component elsewhere
-    # with only ``uuid`` and ``processing`` is not a file block.
+    # A file block on its own: ``file`` (the default key) with ``processing``, which a
+    # storage-only block also has (a missing ``uuid`` then leaves ``upload`` unbound:
+    # malformed, not skipped), or one under any key with the ``uuid`` and
+    # ``tainted_paths`` an agent-ready block adds. A customer component elsewhere with
+    # only ``uuid`` and ``processing`` is not a file block.
     return (
         isinstance(value, Mapping)
-        and "uuid" in value
         and "processing" in value
-        and (key == DEFAULT_FILE_BLOCK_KEY or "tainted_paths" in value)
+        and (key == DEFAULT_FILE_BLOCK_KEY or ("uuid" in value and "tainted_paths" in value))
     )
 
 
@@ -221,7 +224,7 @@ def is_files_record(result: Mapping[str, Any]) -> bool:
     """Whether a Flux result is a record of a files collection.
 
     A files record is known by a ``data.trust`` with source ``end_user_upload``, or
-    by its file block: ``file`` with ``uuid`` and ``processing``, an object under
+    by its file block: ``file`` with ``processing``, an object under
     another key with ``uuid``, ``processing`` and ``tainted_paths``, or an object with
     ``processing`` whose ``uuid`` is ``data.trust.upload``. A customer field named
     ``trust`` alone does not make one.
