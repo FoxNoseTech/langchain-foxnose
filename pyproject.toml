@@ -5,12 +5,12 @@ build-backend = "hatchling.build"
 [project]
 name = "langchain-foxnose"
 version = "0.5.0"
-description = "LangChain integration for FoxNose - the knowledge layer for RAG and AI agents"
+description = "LangChain retriever, loader and agent tool for FoxNose, a hosted database for AI agents with built-in scam checks."
 readme = "README.md"
 license = {text = "Apache-2.0"}
 authors = [{name = "FoxNose"}]
 requires-python = ">=3.10"
-keywords = ["foxnose", "langchain", "rag", "ai", "retriever", "embeddings", "knowledge-base", "vector-search"]
+keywords = ["foxnose", "langchain", "retriever", "rag", "ai-agents", "hybrid-search", "vector-search"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
