@@ -787,6 +787,18 @@ class TestCursors:
             else:
                 store.list_namespaces()
 
+    @pytest.mark.parametrize("stamp", ["yesterday", None, 5])
+    def test_bad_timestamps_are_store_errors(
+        self, store: FoxNoseStore, flux: FakeFlux, stamp: Any
+    ) -> None:
+        record = {
+            "_sys": {"key": "r1", "created_at": stamp, "updated_at": stamp},
+            "data": {"namespace": "a.", "key": "k", "value": {}},
+        }
+        flux.fail_next = [httpx.Response(200, json={"results": [record], "next": None})]
+        with pytest.raises(FoxNoseStoreError, match="timestamp"):
+            store.search(("a",))
+
     def test_list_namespaces_with_limit_zero_sends_nothing(
         self, store: FoxNoseStore, flux: FakeFlux
     ) -> None:

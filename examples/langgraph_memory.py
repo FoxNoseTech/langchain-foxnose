@@ -1,7 +1,8 @@
 """LangGraph memory example: a graph that remembers what each user said.
 
-Needs the ``langgraph`` extra (``pip install "langchain-foxnose[langgraph]"``), a
-collection set up as in docs/store.md, and a Flux key with read, create and update.
+Needs the ``langgraph`` extra and LangGraph itself
+(``pip install "langchain-foxnose[langgraph]" langgraph``), a collection set up as in
+docs/store.md, and a Flux key with read, create and update.
 """
 
 from typing import TypedDict

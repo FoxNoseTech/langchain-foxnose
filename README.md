@@ -244,7 +244,7 @@ record per item in a FoxNose collection. Install the extra and pass the store to
 `compile`:
 
 ```bash
-pip install "langchain-foxnose[langgraph]"
+pip install "langchain-foxnose[langgraph]" langgraph
 ```
 
 ```python

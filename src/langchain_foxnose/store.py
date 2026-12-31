@@ -168,7 +168,10 @@ def _parse_time(value: Any) -> datetime:
     if not isinstance(value, str):
         raise FoxNoseStoreError(f"record timestamp is missing or not a string: {value!r}")
     text = value[:-1] + "+00:00" if value.endswith("Z") else value
-    return datetime.fromisoformat(text)
+    try:
+        return datetime.fromisoformat(text)
+    except ValueError:
+        raise FoxNoseStoreError(f"record timestamp is not an ISO 8601 time: {value!r}") from None
 
 
 def _check_labels(namespace: Sequence[str]) -> None:
