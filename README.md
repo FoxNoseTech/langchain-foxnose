@@ -14,6 +14,7 @@ This package is the LangChain integration.
 - **`FoxNoseRetriever`** — query-based retrieval for RAG pipelines
 - **`FoxNoseLoader`** — bulk document loading with cursor-based pagination
 - **`create_foxnose_tool`** — search tool for LLM agents
+- **`FoxNoseStore`** — LangGraph long-term memory in a FoxNose collection
 
 ## Installation
 
@@ -236,6 +237,30 @@ result = tool.invoke("How do I reset my password?")
 # agent = create_agent(model="openai:gpt-4o", tools=[tool])
 ```
 
+## LangGraph Store
+
+`FoxNoseStore` is a LangGraph `BaseStore`: memory a graph keeps across threads, one
+record per item in a FoxNose collection. Install the extra and pass the store to
+`compile`:
+
+```bash
+pip install "langchain-foxnose[langgraph]"
+```
+
+```python
+from langchain_foxnose.store import FoxNoseStore
+
+store = FoxNoseStore(client=client, collection_path="agent-memories")
+graph = builder.compile(store=store)
+
+# in a node: runtime.store.put(("users", "u1"), "food", {"text": "likes ramen"})
+store.search(("users", "u1"), query="what food do they like", limit=5)
+```
+
+The collection needs `namespace` and `key` (searchable strings), `value` (json) and
+`text` (searchable, vectorizable text). See the [store guide](https://langchain-foxnose.readthedocs.io/en/latest/store/)
+for filters, delete, trust metadata and options.
+
 ## Trust and Untrusted Content
 
 Records written by end users or agents can carry trust metadata: their collection's
@@ -350,6 +375,7 @@ log.
 | `FOXNOSE_WRITE_SECRET_KEY` | for the writer tests | Write key, secret part |
 | `FOXNOSE_WRITE_COLLECTION_PATH` | for the writer tests | Throwaway collection to write into |
 | `FOXNOSE_WRITE_CONTENT_FIELD` | no (`FOXNOSE_CONTENT_FIELD`) | Content field of that collection |
+| `FOXNOSE_STORE_COLLECTION_PATH` | for the store tests | Throwaway collection laid out for `FoxNoseStore` (see `tests/integration_tests/test_store_live.py`); the store tests skip without it, in strict mode too |
 
 The collection behind `FOXNOSE_COLLECTION_PATH` must hold:
 

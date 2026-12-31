@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased (0.6.0)
+
+### Added
+
+- **`FoxNoseStore`**, a LangGraph `BaseStore` for long-term memory in a FoxNose
+  collection (`langchain_foxnose.store`, extra `langgraph`). Each item is one record
+  holding its namespace, key, value (a json field, returned exactly as stored) and the
+  text that queries search. Queries rank by hybrid, vector or text search;
+  `filter_fields` copies chosen value keys into fields so FoxNose applies filters.
+  Delete hides an item and a later put restores it. Items carry trust metadata
+  (`trust`, `untrusted`, `untrusted_fields`) when the record has it, and `provenance`
+  is sent with every write. The store checks the collection's schema before its
+  first operation. Records are the same as those of `FoxNoseStore` in
+  `@foxnose/langchain`, so both packages can share a collection.
+
 ## 0.5.0 (2026-12-03)
 
 ### Added

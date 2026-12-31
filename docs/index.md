@@ -18,6 +18,7 @@ This package provides LangChain integrations that wrap the FoxNose Flux API:
 - **`FoxNoseRetriever`** — query-based retrieval for RAG pipelines
 - **`FoxNoseLoader`** — bulk document loading with cursor-based pagination
 - **`create_foxnose_tool`** — search tool for LLM agents
+- **`FoxNoseStore`** — LangGraph long-term memory in a FoxNose collection
 
 ## Quick Start
 
@@ -53,6 +54,7 @@ docs = retriever.invoke("How do I reset my password?")
 - [Retriever](retriever.md) — deep dive into `FoxNoseRetriever`
 - [Document Loader](loader.md) — bulk-load documents with `FoxNoseLoader`
 - [Search Tool](tool.md) — agent-ready search with `create_foxnose_tool`
+- [LangGraph Store](store.md) — long-term memory for LangGraph with `FoxNoseStore`
 - [Configuration](configuration.md) — all parameters explained
 - [Examples](examples.md) — common patterns and use cases
 - [API Reference](api-reference.md) — auto-generated from source
