@@ -352,18 +352,29 @@ def select_namespaces(
 # --- cursors ------------------------------------------------------------------------
 
 
+class MalformedCursorError(ValueError):
+    """A list response whose ``next`` is present but carries no usable cursor."""
+
+
 def next_token(response: Mapping[str, Any]) -> str | None:
-    """The ``next`` cursor token of a list response, or ``None``.
+    """The ``next`` cursor token of a list response, or ``None`` on the last page.
 
     Only the token is used; the request is rebuilt by the store, so a ``next`` URL can
-    never send the store's credentials elsewhere.
+    never send the store's credentials elsewhere. A ``next`` that is present but holds
+    no token raises :class:`MalformedCursorError`: treating it as the last page would
+    return partial results without saying so.
     """
     url = response.get("next")
-    if not url or not isinstance(url, str):
+    if url is None:
         return None
-    values = parse_qs(urlsplit(url).query).get("next")
+    if not isinstance(url, str) or not url:
+        raise MalformedCursorError(f"the response's next cursor is not a URL: {url!r}")
+    try:
+        values = parse_qs(urlsplit(url).query).get("next")
+    except ValueError as exc:
+        raise MalformedCursorError(f"the response's next cursor is not a URL: {url!r}") from exc
     if not values or not values[0]:
-        return None
+        raise MalformedCursorError(f"the response's next URL holds no cursor: {url!r}")
     return values[0]
 
 
@@ -415,7 +426,7 @@ def schema_problems(
     actions = set(schema.get("actions") or [])
 
     problems: list[str] = []
-    for action in ("get_one", "get_many"):
+    for action in ("get_one", "get_many", "create", "update"):
         if action not in actions:
             problems.append(f"the Flux API does not allow {action} on the collection")
     for field in (namespace_field, key_field):

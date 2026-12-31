@@ -26,6 +26,7 @@ from langgraph.store.base import (
 )
 
 from langchain_foxnose._store_logic import (
+    MalformedCursorError,
     compare_values,
     decode_namespace,
     encode_namespace,
@@ -135,8 +136,10 @@ class TestCodec:
     def test_next_token_takes_only_the_token(self) -> None:
         assert next_token({"next": "https://evil.example/x/_search?limit=5&next=abc"}) == "abc"
         assert next_token({"next": None}) is None
-        assert next_token({"next": "https://h/_search?limit=5"}) is None
         assert next_token({}) is None
+        for bad in ("https://h/_search?limit=5", "", 5, "https://h/_search?next="):
+            with pytest.raises(MalformedCursorError):
+                next_token({"next": bad})
 
 
 class TestPushdown:
@@ -312,11 +315,18 @@ class TestConstruction:
 
 class TestValidation:
     @pytest.mark.parametrize(
-        "namespace", [(), ("langgraph", "x"), ("a.b",), ("",), ("a\x00",), ("a", 1)]
+        "namespace",
+        [(), ("langgraph", "x"), ("a.b",), ("",), ("a\x00",), ("a", 1), ("a:b",), ("\ud800",)],
     )
     def test_put_namespace(self, store: FoxNoseStore, namespace: Any) -> None:
         with pytest.raises(InvalidNamespaceError):
             store.batch([PutOp(namespace, "k", {"x": 1})])
+
+    def test_key_must_be_valid_unicode(self, store: FoxNoseStore, flux: FakeFlux) -> None:
+        for op in (GetOp(("a",), "\udc00"), PutOp(("a",), "\udc00", {"x": 1})):
+            with pytest.raises(ValueError, match="lone surrogates"):
+                store.batch([op])
+        assert flux.requests == []
 
     def test_ops_passed_to_batch_are_checked_too(self, store: FoxNoseStore) -> None:
         # a "." would let ("a.b",) address ("a", "b")
@@ -736,6 +746,54 @@ class TestSearch:
 # --- list_namespaces ------------------------------------------------------------------
 
 
+class TestCursors:
+    """A cursor that cannot be followed fails the call instead of truncating it."""
+
+    @pytest.mark.parametrize(
+        "pages",
+        [
+            [{"results": [{"k": 1}], "next": "https://h/_search?limit=5"}],
+            [{"results": [], "next": "https://h/_search?next=abc"}],
+            [
+                {"results": [{"k": 1}], "next": "https://h/_search?next=abc"},
+                {"results": [{"k": 2}], "next": "https://h/_search?next=abc"},
+            ],
+        ],
+    )
+    @pytest.mark.parametrize("call", ["search", "list_namespaces"])
+    def test_refused(
+        self, store: FoxNoseStore, flux: FakeFlux, pages: list[dict[str, Any]], call: str
+    ) -> None:
+        def record(i: int) -> dict[str, Any]:
+            return {
+                "_sys": {
+                    "key": f"r{i}",
+                    "created_at": "2026-01-01T00:00:00Z",
+                    "updated_at": "2026-01-01T00:00:00Z",
+                },
+                "data": {"namespace": "a.", "key": f"k{i}", "value": {"i": i}},
+            }
+
+        flux.fail_next = [
+            httpx.Response(
+                200,
+                json={"results": [record(r["k"]) for r in p["results"]], "next": p["next"]},
+            )
+            for p in pages
+        ]
+        with pytest.raises(FoxNoseStoreError, match="cursor"):
+            if call == "search":
+                store.search(("a",), filter={"i": -1})
+            else:
+                store.list_namespaces()
+
+    def test_list_namespaces_with_limit_zero_sends_nothing(
+        self, store: FoxNoseStore, flux: FakeFlux
+    ) -> None:
+        assert store.list_namespaces(limit=0) == []
+        assert flux.requests == []
+
+
 class TestListNamespaces:
     @pytest.fixture
     def filled(self, store: FoxNoseStore) -> FoxNoseStore:
@@ -998,8 +1056,10 @@ class TestSchemaCheck:
     @pytest.mark.parametrize(
         ("change", "message"),
         [
-            (lambda s: s.update(actions=["get_many"]), "get_one"),
-            (lambda s: s.update(actions=["get_one"]), "get_many"),
+            (lambda s: s.update(actions=["get_many", "create", "update"]), "get_one"),
+            (lambda s: s.update(actions=["get_one", "create", "update"]), "get_many"),
+            (lambda s: s.update(actions=["get_one", "get_many", "update"]), "allow create"),
+            (lambda s: s.update(actions=["get_one", "get_many", "create"]), "allow update"),
             (lambda s: s["filterable_fields"].remove("namespace"), "'namespace' is not a filt"),
             (lambda s: s["filterable_fields"].remove("key"), "'key' is not a filterable"),
             (lambda s: s["json_schema"]["properties"].pop("value"), "'value' is not a field"),

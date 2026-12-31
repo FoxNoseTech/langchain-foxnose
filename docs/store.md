@@ -9,8 +9,9 @@ and writes it through `runtime.store`.
 pip install "langchain-foxnose[langgraph]"
 ```
 
-The extra installs `langgraph-checkpoint` (2.1 or later). Writes with `provenance`
-need `foxnose-sdk` 0.11 or later.
+The extra installs `langgraph-checkpoint` (2.1 or later), which holds the store
+interface; install `langgraph` as well to build graphs. Writes with `provenance` need
+`foxnose-sdk` 0.11 or later.
 
 ## The collection
 
@@ -80,8 +81,8 @@ client, the async methods run it in a worker thread.
 ## Namespaces and keys
 
 A namespace is a tuple of labels such as `("users", "u1", "memories")`. Labels are
-non-empty strings without `.` and the first label of a put cannot be `langgraph`,
-as in LangGraph's own stores. Every item of the same namespace and key is one record;
+non-empty strings without `.` or `:`, and the first label of a put cannot be
+`langgraph`, as in LangGraph's own stores. Every item of the same namespace and key is one record;
 a second put replaces its value.
 
 The Python and JS packages write the same records, so both can share one collection.

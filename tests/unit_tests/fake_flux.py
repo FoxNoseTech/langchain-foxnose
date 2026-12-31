@@ -121,7 +121,7 @@ class FakeFlux:
             "searchable_fields": ["content", "key", "kind", "n", "namespace", "text"],
             "non_searchable_fields": ["value"],
             "filterable_fields": ["key", "kind", "n", "namespace"],
-            "actions": ["get_one", "get_many"] if self.get_one else ["get_many"],
+            "actions": [*(["get_one"] if self.get_one else []), "get_many", "create", "update"],
         }
 
     def data_of(self, key: str) -> dict[str, Any]:

@@ -39,6 +39,7 @@ from foxnose_sdk.errors import ExternalIdConflict
 from langchain_foxnose._store_logic import (
     RETIRED_PREFIX,
     InvalidValueError,
+    MalformedCursorError,
     decode_namespace,
     encode_namespace,
     external_id,
@@ -191,6 +192,33 @@ def _check_labels(namespace: Sequence[str]) -> None:
                 f"Invalid namespace label {label!r} found in {namespace}. "
                 "Namespace labels cannot contain NUL bytes ('\\x00')."
             )
+        if ":" in label:
+            # The JS package (and its InMemoryStore) refuse colons; refusing them here
+            # too keeps every namespace readable from both packages.
+            raise InvalidNamespaceError(
+                f"Invalid namespace label {label!r} found in {namespace}. "
+                "Namespace labels cannot contain colons (':')."
+            )
+        if not _is_utf8(label):
+            raise InvalidNamespaceError(
+                f"Invalid namespace label {label!r} found in {namespace}. "
+                "Namespace labels must be valid Unicode text (no lone surrogates)."
+            )
+
+
+def _is_utf8(text: str) -> bool:
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _check_key(key: Any) -> None:
+    if not isinstance(key, str):
+        raise ValueError(f"key must be a string, got {type(key).__name__}")
+    if not _is_utf8(key):
+        raise ValueError(f"key {key!r} must be valid Unicode text (no lone surrogates)")
 
 
 def _check_put_namespace(namespace: Sequence[str]) -> None:
@@ -526,8 +554,7 @@ class FoxNoseStore(BaseStore):
     def _validate_op(self, op: Op) -> None:
         if isinstance(op, GetOp):
             _check_labels(op.namespace)
-            if not isinstance(op.key, str):
-                raise ValueError(f"key must be a string, got {type(op.key).__name__}")
+            _check_key(op.key)
         elif isinstance(op, SearchOp):
             _check_labels(op.namespace_prefix)
             validate_filter(op.filter)
@@ -545,8 +572,7 @@ class FoxNoseStore(BaseStore):
                 raise NotImplementedError(
                     "TTL is not supported by FoxNoseStore: FoxNose records do not expire."
                 )
-            if not isinstance(op.key, str):
-                raise ValueError(f"key must be a string, got {type(op.key).__name__}")
+            _check_key(op.key)
             if op.value is None:
                 _check_labels(op.namespace)
             else:
@@ -596,7 +622,7 @@ class FoxNoseStore(BaseStore):
             body = {"where": {"$": {"any_of": alternatives}}, "limit": _PAGE}
             response = yield ("search", body, None)
             records = self._records(response)
-            if next_token(response) is not None:
+            if isinstance(response, Mapping) and response.get("next") is not None:
                 raise FoxNoseStoreError(
                     f"more than {_PAGE} records match {len(chunk)} store items in "
                     f"'{self._path}'; the collection holds duplicate items"
@@ -628,6 +654,24 @@ class FoxNoseStore(BaseStore):
                     "must allow get_one as well as get_many on the collection."
                 )
         return results
+
+    def _next_page(
+        self, response: Any, records: list[Mapping[str, Any]], seen: set[str]
+    ) -> str | None:
+        """The cursor of the next page, or ``None``; refuse a cursor that cannot end."""
+        try:
+            token = next_token(response) if isinstance(response, Mapping) else None
+        except MalformedCursorError as exc:
+            raise FoxNoseStoreError(f"'{self._path}': {exc}") from None
+        if token is None:
+            return None
+        if not records or token in seen:
+            raise FoxNoseStoreError(
+                f"'{self._path}' returned a cursor that does not advance; the results "
+                "would be incomplete"
+            )
+        seen.add(token)
+        return token
 
     def _is_retired(self, record: Mapping[str, Any]) -> bool:
         encoded = record["data"].get(self._ns_field)
@@ -694,6 +738,7 @@ class FoxNoseStore(BaseStore):
         token: str | None = None
         scanned = 0
         page = min(_PAGE, wanted) if complete else _PAGE
+        tokens: set[str] = set()
         while True:
             # Never ask for more than the scan budget has left, so at most max_scan
             # records are read.
@@ -709,7 +754,7 @@ class FoxNoseStore(BaseStore):
                     matches.append(item)
             if len(matches) >= wanted:
                 break
-            token = next_token(response)
+            token = self._next_page(response, records, tokens)
             if token is None:
                 break
             if scanned >= self._max_scan:
@@ -752,7 +797,10 @@ class FoxNoseStore(BaseStore):
                 if len(candidate) > len(prefix):
                     prefix = candidate
         where = self._where([self._scope(prefix)])
+        if op.limit == 0:
+            return []
         seen: set[tuple[str, ...]] = set()
+        tokens: set[str] = set()
         token: str | None = None
         scanned = 0
         while True:
@@ -764,7 +812,7 @@ class FoxNoseStore(BaseStore):
                 encoded = record["data"].get(self._ns_field)
                 if isinstance(encoded, str) and encoded and not encoded.startswith(RETIRED_PREFIX):
                     seen.add(decode_namespace(encoded))
-            token = next_token(response)
+            token = self._next_page(response, records, tokens)
             if token is None:
                 break
             if scanned >= self._max_scan:
