@@ -73,6 +73,7 @@ nav:
   - Document Loader: loader.md
   - Document Writer: writer.md
   - Search Tool: tool.md
+  - LangGraph Store: store.md
   - Configuration: configuration.md
   - Examples: examples.md
   - API Reference: api-reference.md

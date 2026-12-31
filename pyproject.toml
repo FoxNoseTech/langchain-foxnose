@@ -10,7 +10,7 @@ readme = "README.md"
 license = {text = "Apache-2.0"}
 authors = [{name = "FoxNose"}]
 requires-python = ">=3.10"
-keywords = ["foxnose", "langchain", "retriever", "rag", "ai-agents", "hybrid-search", "vector-search"]
+keywords = ["foxnose", "langchain", "langgraph", "memory", "retriever", "rag", "ai-agents", "hybrid-search", "vector-search"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
@@ -31,7 +31,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+langgraph = [
+    "langgraph-checkpoint>=2.1,<5",
+]
 test = [
+    "langgraph-checkpoint>=2.1,<5",
     "pytest>=8.2",
     "pytest-asyncio>=0.23",
     "pytest-cov>=4.1",
@@ -42,6 +46,8 @@ test = [
 lint = [
     "ruff>=0.4",
     "mypy>=1.10",
+    # mypy checks langchain_foxnose.store against LangGraph's types.
+    "langgraph-checkpoint>=2.1,<5",
 ]
 docs = [
     "mkdocs>=1.6",

@@ -115,4 +115,6 @@ jobs:
           FOXNOSE_WRITE_SECRET_KEY: ${{ secrets.FOXNOSE_WRITE_SECRET_KEY }}
           FOXNOSE_WRITE_COLLECTION_PATH: ${{ secrets.FOXNOSE_WRITE_COLLECTION_PATH }}
           FOXNOSE_WRITE_CONTENT_FIELD: ${{ secrets.FOXNOSE_WRITE_CONTENT_FIELD }}
+          # Optional: the store tests skip until a store collection is provisioned.
+          FOXNOSE_STORE_COLLECTION_PATH: ${{ secrets.FOXNOSE_STORE_COLLECTION_PATH }}
         run: pytest tests/integration_tests/ -v
